@@ -569,7 +569,7 @@ function renderInbox() {
   box.append(lab);
   for (const it of inboxItems) {
     const row = document.createElement('div'); row.className = 'prep';
-    const ico = document.createElement('div'); ico.className = 'ico'; ico.textContent = it.kind === 'pdf' ? 'PDF' : 'LINK';
+    const ico = document.createElement('div'); ico.className = 'ico'; ico.textContent = it.kind === 'pdf' ? 'PDF' : it.kind === 'text' ? 'TEXT' : 'LINK';
     const meta = document.createElement('div'); meta.className = 'meta';
     const t = document.createElement('div'); t.className = 't'; t.textContent = it.title || it.name;
     const c = document.createElement('div'); c.className = 'c' + (it.status === 'failed' ? ' fail' : '');
@@ -599,6 +599,10 @@ $('addBtn').onclick = () => openSheet(el => {
     <button class="primary" id="linkGo">Add link</button>
     <div class="or">or</div>
     <label class="filebtn">Upload a PDF<input type="file" id="fileIn" accept="application/pdf,.pdf"></label>
+    <div class="or">or paste the text, for sites that block downloads or paywalled articles</div>
+    <input class="field" id="pasteTitle" type="text" placeholder="Title (optional)">
+    <textarea class="note-in" id="pasteIn" placeholder="Paste the article text here" style="min-height:110px"></textarea>
+    <button class="primary" id="pasteGo">Add text</button>
     <div class="upbar" id="upbar" hidden><i></i></div>
     <div class="msg" id="addMsg"></div>`;
   const msg = el.querySelector('#addMsg');
@@ -609,6 +613,15 @@ $('addBtn').onclick = () => openSheet(el => {
     const r = await fetch('/library/_inbox' + q, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: /^https?:/i.test(v) ? v : 'https://' + v }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { msg.textContent = d.error || 'Couldn’t add that link.'; return; }
+    addLocal(d);
+  };
+  el.querySelector('#pasteGo').onclick = async () => {
+    const text = el.querySelector('#pasteIn').value.trim();
+    if (!text) return;
+    msg.textContent = 'Adding…';
+    const r = await fetch('/library/_inbox' + q, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, title: el.querySelector('#pasteTitle').value.trim() }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { msg.textContent = d.error || 'Couldn’t add that text.'; return; }
     addLocal(d);
   };
   el.querySelector('#fileIn').onchange = e => {

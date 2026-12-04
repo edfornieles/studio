@@ -31,6 +31,7 @@ from deploy import call, namespace, API  # noqa: E402
 from tts_engines import add_engine_args  # noqa: E402
 
 PREFIX = "library/_inbox/"
+ns_global = None
 UA = "Mozilla/5.0 (compatible; JabberReader/1.0; personal listening app)"
 
 
@@ -108,8 +109,36 @@ def pdf_book(pdf_path, name, work, args):
     return book, work / "cover.jpg"
 
 
+def wayback(url):
+    """Latest Internet Archive copy of a page (for sites that block automated downloads)."""
+    api = "https://archive.org/wayback/available?url=" + urllib.request.quote(url.split("?")[0], safe="")
+    with urllib.request.urlopen(urllib.request.Request(api, headers={"User-Agent": UA}), timeout=30) as r:
+        snap = json.load(r).get("archived_snapshots", {}).get("closest")
+    if not snap or not snap.get("available"):
+        raise RuntimeError("no archived copy")
+    ts = snap["timestamp"]
+    raw = f"https://web.archive.org/web/{ts}id_/{url.split('?')[0]}"
+    req = urllib.request.Request(raw, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return r.read(), r.headers.get("content-type", "")
+
+
+BLOCKED = ("This site blocks automatic downloads. On your phone: open the article, "
+           "copy its text and use “Paste text” in Add, or in Safari use Share › Options › PDF and upload the PDF.")
+
+
 def url_book(item, work, args):
-    data, ctype = fetch(item["url"])
+    try:
+        data, ctype = fetch(item["url"])
+    except urllib.error.HTTPError as e:
+        if e.code not in (401, 403, 429, 451):
+            raise
+        update_note = f"Site refused the download ({e.code}); trying an archived copy"
+        print(f"[{item['id']}] {update_note}", flush=True)
+        try:
+            data, ctype = wayback(item["url"])
+        except Exception:
+            raise RuntimeError(BLOCKED) from None
     if "pdf" in ctype or data[:5] == b"%PDF-":
         pdf = work / "source.pdf"
         pdf.write_bytes(data)
@@ -130,6 +159,15 @@ def url_book(item, work, args):
     return book, None, None
 
 
+def text_book(item, work):
+    text = (kv_get(ns_global, PREFIX + item["id"] + ".txt") or b"").decode("utf-8", "replace")
+    text = re.sub(r"\[(?:\d+|[a-z])\]", "", text)
+    title = item.get("title") or item["name"]
+    book = {"title": title, "author": "", "sections": split_parts(title, text), "notes": []}
+    (work / "book.json").write_text(json.dumps(book, ensure_ascii=False))
+    return book, None, None
+
+
 def process(ns, item, args, engine_args):
     work = Path(args.work) / item["id"]
     work.mkdir(parents=True, exist_ok=True)
@@ -139,6 +177,9 @@ def process(ns, item, args, engine_args):
         pdf = work / "source.pdf"
         pdf.write_bytes(kv_get(ns, PREFIX + item["id"] + ".pdf"))
         book, cover = pdf_book(pdf, item["name"], work, args)
+    elif item["kind"] == "text":
+        update(ns, item, status="processing", detail="Reading the text")
+        book, cover, pdf = text_book(item, work)
     else:
         update(ns, item, status="processing", detail="Fetching the page")
         book, cover, pdf = url_book(item, work, args)
@@ -163,6 +204,7 @@ def process(ns, item, args, engine_args):
     # Finished: the book is in the library; the inbox entry is no longer needed.
     time.sleep(2)  # let the last progress write land before deleting the entry
     kv_delete(ns, PREFIX + item["id"] + ".pdf")
+    kv_delete(ns, PREFIX + item["id"] + ".txt")
     kv_delete(ns, PREFIX + item["id"] + ".json")
     print(f"[{item['id']}] ready as {book_id}", flush=True)
 
@@ -180,7 +222,8 @@ def main():
         engine_args += ["--fish-url", args.fish_url] + (["--fish-voice", args.fish_voice] if args.fish_voice else []) \
             + (["--fish-model", args.fish_model] if args.fish_model else [])
 
-    ns = namespace()
+    global ns_global
+    ns = ns_global = namespace()
     print("watching the inbox…", flush=True)
     while True:
         names = sorted(k for k in kv_keys(ns, PREFIX) if k.endswith(".json"))

@@ -36,7 +36,19 @@ async function inbox(req, env, url) {
     await env.FILES.put(prefix + newId + '.pdf', body);
     item = { id: newId, kind: 'pdf', name: (url.searchParams.get('name') || 'Untitled.pdf').slice(0, 200), size: body.byteLength };
   } else {
-    const { url: link } = await req.json().catch(() => ({}));
+    const body = await req.json().catch(() => ({}));
+    if (typeof body.text === 'string') { // pasted text (for sites that block downloads, paywalls, notes)
+      const text = body.text.trim();
+      if (text.length < 200) return json({ error: 'Paste a bit more text (at least a paragraph).' }, 400);
+      if (text.length > 2000000) return json({ error: 'That text is too long.' }, 413);
+      await env.FILES.put(prefix + newId + '.txt', text);
+      const title = (body.title || '').trim() || text.split('\n').find(l => l.trim()).trim().slice(0, 90);
+      item = { id: newId, kind: 'text', name: title.slice(0, 200), title: title.slice(0, 200), size: text.length };
+      Object.assign(item, { status: 'queued', detail: 'Waiting for the narrator', created: Date.now() });
+      await env.FILES.put(prefix + newId + '.json', JSON.stringify(item));
+      return json(item, 201);
+    }
+    const link = body.url;
     let u;
     try { u = new URL(link); } catch { return json({ error: 'That doesn’t look like a link.' }, 400); }
     if (!/^https?:$/.test(u.protocol)) return json({ error: 'Only http(s) links work.' }, 400);
