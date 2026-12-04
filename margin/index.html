@@ -404,7 +404,11 @@ async function syncProgress(id, { adopt = false } = {}) {
     progressCache[id] = merged;
     if (session) session = merged.history.find(h => h.id === session.id) || session; // keep tracking the live session
     store.set(`jabber-progress-${id}`, merged);
-    await fetch(`/library/_progress/${encodeURIComponent(id)}${q}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(merged) });
+    // Only write back when this device has something the server doesn't (KV writes are limited).
+    const strip = d => JSON.stringify({ ...d, updated: 0 });
+    if (strip(merged) !== strip(mergeProgress(remote || {}, {}))) {
+      await fetch(`/library/_progress/${encodeURIComponent(id)}${q}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(merged) });
+    }
     lastSync = Date.now();
     // Another device moved on while this one was paused: resume from there.
     if (adopt && book?.id === id && audio.paused && merged.pos && merged.pos !== before &&
@@ -537,7 +541,7 @@ function renderLibrary() {
   const sorted = [...books].sort(
     mode === 'az' ? (a, b) => shortTitle(a.title).localeCompare(shortTitle(b.title), undefined, { sensitivity: 'base' })
     : mode === 'added' ? (a, b) => addedAt(b) - addedAt(a)
-    : (a, b) => Math.max(lastPlayed(b), addedAt(b)) - Math.max(lastPlayed(a), addedAt(a))); // most recently used or added
+    : (a, b) => Math.max(lastPlayed(b.id), addedAt(b)) - Math.max(lastPlayed(a.id), addedAt(a))); // most recently used or added
   for (const b of sorted) {
     const c = document.createElement('button'); c.className = 'title-card';
     const cv = document.createElement('div'); cv.className = 'cover'; coverEl(b, cv);
@@ -750,7 +754,8 @@ audio.addEventListener('ended', () => {
   else if (idx < m.sections.length - 1) { waitingForNext = true; wantPlaying = false; $('line').textContent = 'The next chapter is still being prepared. It will start as soon as it is ready.'; }
   else { wantPlaying = false; log('finished the book'); }
 });
-audio.addEventListener('pause', () => { if (book && !describing) { trackPlayback(); endSession(); syncProgress(book.id); } });
+audio.addEventListener('pause', () => { if (book && !describing) { trackPlayback(); endSession(); syncProgress(book.id); renderLibrary(); } });
+audio.addEventListener('playing', () => { if (book && !describing) { trackPlayback(); store.set('jabber-last', book.id); renderLibrary(); } });
 // Watchdog: "playing" but the clock isn't moving (seen on iPhone after resuming
 // mid-chapter). Reload the file at the current spot and carry on.
 let lastTick = { t: -1, at: 0 }, revived = 0;
@@ -817,7 +822,9 @@ setInterval(refresh, 60000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (book) { saveLocal(book.id); syncProgress(book.id); } return; }
   refresh(); render(); loadInbox();
-  if (book) syncProgress(book.id, { adopt: true }).then(renderLibrary);
+  // Listening elsewhere (phone, laptop) changes the order: refresh every title's progress, then re-sort.
+  Promise.all(books.filter(b => b.id !== book?.id).map(b => syncProgress(b.id)))
+    .then(() => book ? syncProgress(book.id, { adopt: true }) : null).then(renderLibrary);
 });
 
 // ---------- image descriptions ----------
@@ -895,7 +902,7 @@ track.addEventListener('keydown', e => { if (e.key === 'ArrowLeft') seekBy(-15);
 
 // ---------- player & controls ----------
 function openPlayer() { $('player').classList.add('open'); render(); }
-function closePlayer() { $('player').classList.remove('open'); }
+function closePlayer() { $('player').classList.remove('open'); renderLibrary(); } // re-sort: what you just played moves up
 $('close').onclick = closePlayer;
 $('mini').onclick = e => { if (e.target.closest('#miniPlay, #miniFwd')) return; openPlayer(); };
 $('miniPlay').onclick = () => (audio.paused ? play() : pause());
