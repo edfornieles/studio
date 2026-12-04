@@ -168,6 +168,8 @@ def main():
         entry = {"id": args.id, "title": m["title"], "author": m["author"], "cover": m["cover"],
                  "sections": len(m["sections"]), "ready": sum(1 for s in m["sections"] if s["file"]),
                  "seconds": round(sum(s.get("duration") or s["est"] for s in m["sections"]))}
+        old = next((b for b in index["books"] if b["id"] == args.id), {})
+        entry["added"] = old.get("added") or int(time.time() * 1000)  # first publish = when it was added
         index["books"] = [b for b in index["books"] if b["id"] != args.id] + [entry]
         kv_put(ns, "library/index.json", json.dumps(index, ensure_ascii=False).encode(), "application/json")
 

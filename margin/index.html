@@ -58,6 +58,10 @@ svg:not([fill]) { fill: currentColor; }
 .upbar { height: 4px; background: var(--faint); border-radius: 4px; margin-top: 12px; overflow: hidden; }
 .upbar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 .msg { font-size: 13px; color: var(--soft); margin-top: 10px; min-height: 18px; }
+.sorthead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.sorts { display: flex; gap: 4px; text-transform: none; letter-spacing: 0; }
+.sorts button { font-size: 12px; font-weight: 600; color: var(--soft); padding: 4px 9px; border-radius: 12px; }
+.sorts button.on { background: var(--raised); color: var(--ink); }
 .label { font-size: 13px; font-weight: 600; color: var(--soft); text-transform: uppercase; letter-spacing: .06em; margin: 30px 0 12px; }
 
 .cover { aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: var(--raised); flex: none; position: relative; }
@@ -515,9 +519,26 @@ function renderLibrary() {
     card.append(cv, meta, pb);
     body.append(lab, card);
   }
-  const lab2 = document.createElement('div'); lab2.className = 'label'; lab2.textContent = 'All titles';
+  // All titles, sorted by the viewer's choice (remembered on this device).
+  const lab2 = document.createElement('div'); lab2.className = 'label sorthead';
+  const lt = document.createElement('span'); lt.textContent = 'All titles';
+  const sorts = document.createElement('span'); sorts.className = 'sorts';
+  const mode = store.get('jabber-sort', 'recent');
+  for (const [k, label] of [['recent', 'Recent'], ['added', 'Added'], ['az', 'A–Z']]) {
+    const b = document.createElement('button'); b.textContent = label; b.className = k === mode ? 'on' : '';
+    b.setAttribute('aria-pressed', k === mode);
+    b.onclick = () => { store.set('jabber-sort', k); renderLibrary(); };
+    sorts.append(b);
+  }
+  lab2.append(lt, sorts);
   const grid = document.createElement('div'); grid.className = 'titles';
-  for (const b of books) {
+  const lastPlayed = id => { const p = prog(id); return Math.max(p.pos?.at || 0, ...(p.history || []).map(h => h.end || 0)); };
+  const addedAt = b => b.added || Date.now();
+  const sorted = [...books].sort(
+    mode === 'az' ? (a, b) => shortTitle(a.title).localeCompare(shortTitle(b.title), undefined, { sensitivity: 'base' })
+    : mode === 'added' ? (a, b) => addedAt(b) - addedAt(a)
+    : (a, b) => (lastPlayed(b) - lastPlayed(a)) || (addedAt(b) - addedAt(a)));
+  for (const b of sorted) {
     const c = document.createElement('button'); c.className = 'title-card';
     const cv = document.createElement('div'); cv.className = 'cover'; coverEl(b, cv);
     const t = document.createElement('div'); t.className = 't'; t.textContent = shortTitle(b.title);
