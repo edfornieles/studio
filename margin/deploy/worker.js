@@ -526,6 +526,40 @@ How to chunk:
 
 // ---------- talking it over (voice) and being tested ----------
 async function talkReply(env, L, e, mode) {
+  const data = await claude(env, await talkRequest(env, L, e, mode));
+  const say = textOf(data).trim();
+  e.turns.push({ role: 'claude', text: say });
+  if (!e.title) e.title = e.source ? e.source.title : 'Conversation';
+  return say;
+}
+// Streams the reply, calling onText with each text delta; returns the whole reply.
+async function claudeStream(env, body, onText) {
+  const key = await anthropicKey(env);
+  if (!key) throw Object.assign(new Error('No Anthropic API key yet. Add one in Settings.'), { status: 412 });
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2026-10-21', 'anthropic-beta': 'server-side-fallback-2026-07-01' },
+    body: JSON.stringify({ model: MODEL, fallbacks: 'default', ...body, stream: true }),
+  });
+  if (!r.ok) { const d = await r.json().catch(() => ({})); throw Object.assign(new Error(d?.error?.message || `Claude returned ${r.status}`), { status: 502 }); }
+  const rd = r.body.getReader(), dec = new TextDecoder();
+  let buf = '', all = '';
+  for (;;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line.startsWith('data:')) continue;
+      let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+      if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') { all += ev.delta.text; await onText(ev.delta.text); }
+      if (ev.type === 'error') throw Object.assign(new Error(ev.error?.message || 'Claude stream failed'), { status: 502 });
+    }
+  }
+  return all;
+}
+async function talkRequest(env, L, e, mode) {
   let ctx = '';
   if (e.source) {
     ctx = `They want to talk about ${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}.\n\n${e.source.part ? 'In particular: ' + e.source.part + '.\n' : ''}Their notes on it:\n${(await notesOn(env, L, e.source.id, e.id, e.source.part)) || '(no notes yet)'}\n\n${await sourceContext(env, L, e.source, 100000)}`;
@@ -537,7 +571,7 @@ async function talkReply(env, L, e, mode) {
   const msgs = [];
   for (const t of e.turns) { const role = t.role === 'claude' ? 'assistant' : 'user'; if (msgs.length && msgs.at(-1).role === role) msgs.at(-1).content += '\n\n' + (t.text || ''); else msgs.push({ role, content: t.text || '(silence)' }); }
   if (!msgs.length || msgs[0].role !== 'user') msgs.unshift({ role: 'user', content: '(starts talking)' });
-  const data = await claude(env, {
+  return {
     model: FAST_MODEL, // spoken turns: speed matters more than depth
     max_tokens: 1500,
     output_config: { effort: 'low' },
@@ -552,11 +586,7 @@ Keep clear what you think versus what the source says, but don't police their me
       { type: 'text', text: ctx.slice(0, 200000), cache_control: { type: 'ephemeral' } },
     ],
     messages: msgs,
-  });
-  const say = textOf(data).trim();
-  e.turns.push({ role: 'claude', text: say });
-  if (!e.title) e.title = e.source ? e.source.title : 'Conversation';
-  return say;
+  };
 }
 
 const INTERVALS = [1, 3, 7, 16, 35, 90, 180]; // days
@@ -623,6 +653,14 @@ async function journal(req, env, path, L, url) {
       const body = await env.FILES.get(base + 'a/' + parts[1], 'arrayBuffer');
       if (!body) return new Response('Not found', { status: 404 });
       return serveBytes(req, body, TYPES[parts[1].split('.').pop()] || 'application/octet-stream', 'private, max-age=86400');
+    }
+    if (parts[0] === 'hear' && req.method === 'POST') {
+      // One piece of a spoken turn, sent at a pause while they are still talking.
+      const { buf, ext } = await audioIn(req);
+      const file = `${newId()}.${ext}`;
+      await env.FILES.put(base + 'a/' + file, buf);
+      const text = buf.byteLength > 2000 ? await transcribe(env, buf) : '';
+      return json({ file, text });
     }
     if (parts[0] === 'tts' && req.method === 'POST') {
       const { text = '' } = await req.json().catch(() => ({}));
@@ -747,11 +785,34 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
       return json(e.greeting);
     }
     if (action === 'say' && req.method === 'POST') { // a typed turn in a conversation
-      const { text = '', source, part, greeting } = await req.json().catch(() => ({}));
+      const { text = '', source, part, greeting, audio = [], mode } = await req.json().catch(() => ({}));
       if (!text.trim()) return json({ error: 'Say something first.' }, 400);
       const e = await loadEntry(env, L, id, { kind: 'talk', source, part });
       if (!e.turns.length && greeting) e.turns.push({ role: 'claude', text: String(greeting).slice(0, 2000) });
-      e.turns.push({ role: 'me', text: text.trim().slice(0, 20000), audio: [], at: Date.now() });
+      e.turns.push({ role: 'me', text: text.trim().slice(0, 20000), audio: (Array.isArray(audio) ? audio : []).filter(f => /^[a-z0-9]+\.[a-z0-9]+$/.test(f)).slice(0, 60), at: Date.now() });
+      if (url.searchParams.get('stream')) {
+        // Newline-delimited JSON: {s: sentence} as each sentence is written, then {done, entry}.
+        const { readable, writable } = new TransformStream();
+        const w = writable.getWriter(), enc = new TextEncoder();
+        const send = o => w.write(enc.encode(JSON.stringify(o) + '\n'));
+        (async () => {
+          try {
+            let pend = '';
+            const all = await claudeStream(env, await talkRequest(env, L, e, mode === 'test' ? 'test' : 'talk'), async d => {
+              pend += d;
+              const m = pend.match(/^([\s\S]*?[.!?]["”’)]*)\s+(?=\S)/);
+              if (m && m[1].length >= 25) { await send({ s: m[1].trim() }); pend = pend.slice(m[0].length); }
+            });
+            if (pend.trim()) await send({ s: pend.trim() });
+            e.turns.push({ role: 'claude', text: all.trim() });
+            if (!e.title) e.title = e.source ? e.source.title : 'Conversation';
+            await saveEntry(env, L, e);
+            await send({ done: true, entry: e });
+          } catch (x) { await send({ error: x.message }); }
+          await w.close();
+        })();
+        return new Response(readable, { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } });
+      }
       const say = await talkReply(env, L, e, 'talk');
       await saveEntry(env, L, e);
       return json({ say, entry: e });

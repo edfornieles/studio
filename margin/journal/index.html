@@ -874,7 +874,7 @@ function renderVoice() {
   $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.entryId = 'new'; V.queue = []; renderVoice(); }, { allowNone: true });
   orb.className = 'orb ' + V.state;
   orb.innerHTML = V.state === 'speaking' ? I.wave : I.mic;
-  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap to go again' : 'Tap to start', listening: 'Listening… pause when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
+  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap to go again' : 'Tap to start', listening: 'Listening… tap when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
   $('vprog').textContent = V.mode === 'test' && V.queue.length ? `${Math.min(V.i + 1, V.queue.length)} of ${V.queue.length}` : '';
   $('vlast').innerHTML = (V.heard ? `<div class="me">“${esc(V.heard)}”</div>` : '') + (V.said ? `<div class="ai">${esc(V.said)}</div>` : '');
 }
@@ -898,6 +898,9 @@ function unlockAudio() {
 }
 
 let L = null; // current listening session
+// Listening: you tap when you're done (or ~4 s of quiet ends it). While you talk, each stretch
+// between pauses is sent off and transcribed, so little is left to do when you finish.
+const TURN_QUIET = 4000, CUT_QUIET = 700, MIN_PIECE = 2500;
 async function listen() {
   pauseBook();
   try { navigator.audioSession && (navigator.audioSession.type = 'play-and-record'); } catch {}
@@ -905,32 +908,45 @@ async function listen() {
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
   catch { V.state = 'idle'; V.said = micError; renderVoice(); return; }
   const type = pickType();
-  const recorder = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32000 });
-  const chunks = [];
-  recorder.ondataavailable = ev => ev.data.size && chunks.push(ev.data);
-  L = { stream, recorder, chunks, type, started: Date.now(), spoke: false, lastLoud: 0, floor: null };
-  recorder.onstop = () => onHeard(L0);
-  const L0 = L;
-  recorder.start(500);
+  const l = L = { stream, type, started: Date.now(), spoke: false, lastLoud: 0, floor: null, pieces: [], seg: null };
+  const startSeg = () => {
+    const rec = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32000 });
+    const seg = { rec, chunks: [], started: Date.now(), spoke: false };
+    rec.ondataavailable = ev => ev.data.size && seg.chunks.push(ev.data);
+    seg.done = new Promise(res => { rec.onstop = res; });
+    rec.start(500); l.seg = seg;
+  };
+  // Close the current piece and send it for transcription; returns a promise of {file, text}.
+  l.cut = () => {
+    const seg = l.seg; if (!seg) return; l.seg = null;
+    if (seg.rec.state === 'recording') seg.rec.stop();
+    l.pieces.push(seg.done.then(() => {
+      if (l.discard || !seg.spoke) return { text: '' };
+      const blob = new Blob(seg.chunks, { type: (seg.rec.mimeType || type || 'audio/mp4').split(';')[0] });
+      return fetchJSON(`${API}/hear`, blob).then(r => r.json()).catch(() => ({ text: '' }));
+    }));
+  };
+  startSeg();
   V.state = 'listening'; renderVoice();
-  // Simple voice-activity detection: end the turn after ~1.2 s of quiet.
   try {
     const src = V.ctx.createMediaStreamSource(stream), an = V.ctx.createAnalyser();
-    an.fftSize = 1024; src.connect(an); L.src = src;
+    an.fftSize = 1024; src.connect(an); l.src = src;
     const buf = new Float32Array(an.fftSize);
-    L.vad = setInterval(() => {
+    l.vad = setInterval(() => {
       an.getFloatTimeDomainData(buf);
       let sum = 0; for (const v of buf) sum += v * v;
-      const rms = Math.sqrt(sum / buf.length), t = Date.now() - L0.started;
-      if (t < 500) { L0.floor = Math.max(L0.floor || 0, rms); return; }
-      const loud = rms > Math.max(0.012, (L0.floor || 0) * 2.5);
+      const rms = Math.sqrt(sum / buf.length), t = Date.now() - l.started, now = Date.now();
+      if (t < 500) { l.floor = Math.max(l.floor || 0, rms); return; }
+      const loud = rms > Math.max(0.012, Math.min(l.floor || 0, 0.01) * 2.5); // floor capped: speaking straight away isn't "background
       orb.style.transform = `scale(${1 + Math.min(.18, rms * 3)})`;
-      if (loud) { L0.spoke = true; L0.lastLoud = Date.now(); }
-      if (L0.spoke && Date.now() - L0.lastLoud > 1200) stopListening(false);
-      if (!L0.spoke && t > 15000) stopListening(false);
-      if (t > 180000) stopListening(false);
+      if (loud) { l.spoke = true; l.lastLoud = now; if (l.seg) l.seg.spoke = true; }
+      // a natural pause: send what's been said so far and keep listening
+      if (l.seg?.spoke && now - l.lastLoud > CUT_QUIET && now - l.seg.started > MIN_PIECE) { l.cut(); startSeg(); }
+      if (l.spoke && now - l.lastLoud > TURN_QUIET) stopListening(false);
+      if (!l.spoke && t > 20000) stopListening(false);
+      if (t > 600000) stopListening(false);
     }, 100);
-  } catch { /* no level meter: tap the orb to finish */ }
+  } catch { /* no level meter: tap the orb to finish */ l.spoke = true; if (l.seg) l.seg.spoke = true; }
 }
 function stopListening(discard) {
   if (!L) return;
@@ -938,35 +954,81 @@ function stopListening(discard) {
   clearInterval(l.vad); orb.style.transform = '';
   try { l.src?.disconnect(); } catch {}
   l.discard = discard;
-  if (l.recorder.state === 'recording') l.recorder.stop();
-  l.stream.getTracks().forEach(t => t.stop());
-  if (!discard) { V.state = 'thinking'; renderVoice(); }
+  if (!l.vad) { l.spoke = true; if (l.seg) l.seg.spoke = true; }
+  l.cut();
+  Promise.all(l.pieces).finally(() => l.stream.getTracks().forEach(t => t.stop()));
+  if (!discard) { V.state = 'thinking'; renderVoice(); onHeard(l); }
 }
 async function onHeard(l) {
-  if (l.discard) return;
-  const blob = new Blob(l.chunks, { type: (l.recorder.mimeType || l.type || 'audio/mp4').split(';')[0] });
-  if (!l.spoke && blob.size < 6000) { V.state = 'idle'; V.said = V.said || ''; $('vstate').textContent = 'I didn’t hear anything · tap to try again'; orb.className = 'orb'; return; }
+  const got = await Promise.all(l.pieces);
+  const text = got.map(g => g.text || '').join(' ').replace(/\s+/g, ' ').trim();
+  const audio = got.map(g => g.file).filter(Boolean);
+  if (!text) { V.state = 'idle'; $('vstate').textContent = 'I didn’t hear anything · tap to try again'; orb.className = 'orb'; return; }
+  V.heard = text;
   try {
-    let res;
     if (V.mode === 'test') {
       const card = V.queue[V.i];
-      res = await (await fetchJSON(`${API}/review/${card.id}`, blob)).json();
-      if (res.error) throw new Error(res.error);
+      const res = await post(`/review/${card.id}`, { text });
       V.scores.push(res.score); V.i++;
       const next = V.queue[V.i];
-      V.heard = res.heard;
       V.said = res.say + (next ? ` Next. ${next.cue}` : ` That’s all ${V.queue.length}. ${summaryLine()}`);
-    } else {
-      const qs = new URLSearchParams({ mode: 'talk' }); if (V.source && V.entryId === 'new') { qs.set('source', V.source); if (V.part) qs.set('part', V.part); }
-      if (V.entryId === 'new' && V.greeting) qs.set('greeting', V.greeting);
-      res = await (await fetchJSON(`${API}/e/${V.entryId}/talk?${qs}`, blob)).json();
-      if (res.error) throw new Error(res.error);
-      V.entryId = res.entry.id; V.heard = res.heard;
-      V.said = res.say || 'Sorry, I didn’t catch that. Say it again?';
+      renderVoice();
+      return say(V.said);
     }
-    renderVoice();
-    await say(V.said);
-  } catch (x) { V.state = 'idle'; V.said = x.message === 'private' ? 'Your key isn’t valid here.' : 'Something went wrong: ' + x.message; renderVoice(); }
+    const body = { text, audio, mode: 'talk' };
+    if (V.entryId === 'new') Object.assign(body, { source: V.source || undefined, part: V.part || undefined, greeting: V.greeting || undefined });
+    const r = await fetch(withKey(`${API}/e/${V.entryId}/say?stream=1`), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
+    // Speak each sentence as it arrives.
+    const q = speakQueue();
+    V.said = ''; renderVoice();
+    const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+    for (;;) {
+      const { done, value } = await rd.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!line.trim()) continue;
+        const m = JSON.parse(line);
+        if (m.error) throw new Error(m.error);
+        if (m.s) { V.said += (V.said ? ' ' : '') + m.s; q.add(m.s); $('vlast').innerHTML = `<div class="me">“${esc(V.heard)}”</div><div class="ai">${esc(V.said)}</div>`; }
+        if (m.done) V.entryId = m.entry.id;
+      }
+    }
+    q.end();
+  } catch (x) { stopSpeaking(); V.state = 'idle'; V.said = x.message === 'private' ? 'Your key isn’t valid here.' : 'Something went wrong: ' + x.message; renderVoice(); }
+}
+// Plays sentences in order as they come; the next is fetched while one plays.
+function speakQueue() {
+  const token = V.sayToken = {}, items = [];
+  let ended = false, playing = false, i = 0, fallback = false;
+  V.state = 'speaking'; renderVoice();
+  try { navigator.audioSession && (navigator.audioSession.type = 'playback'); } catch {}
+  const pump = async () => {
+    if (playing || V.sayToken !== token) return;
+    if (i >= items.length) { if (ended) afterSpeech(); return; }
+    playing = true;
+    const it = items[i++];
+    if (items[i]) items[i].blob ||= ttsBlob(items[i].text).catch(() => null);
+    try {
+      const b = fallback ? null : await (it.blob ||= ttsBlob(it.text));
+      if (V.sayToken !== token) return;
+      if (b) {
+        voiceOut.src = URL.createObjectURL(b);
+        await new Promise((res, rej) => { voiceOut.onended = res; voiceOut.onerror = rej; voiceOut.play().catch(rej); });
+      } else throw new Error('no voice');
+    } catch {
+      fallback = true;
+      if (window.speechSynthesis && V.sayToken === token) await new Promise(res => { const u = new SpeechSynthesisUtterance(it.text); u.voice = speechSynthesis.getVoices().find(v => /en-GB/.test(v.lang)) || null; u.onend = res; u.onerror = res; speechSynthesis.speak(u); });
+    }
+    playing = false;
+    if (V.sayToken === token) pump();
+  };
+  return {
+    add(text) { const it = { text }; if (items.length <= i + 1) it.blob = ttsBlob(text).catch(() => null); items.push(it); pump(); },
+    end() { ended = true; pump(); },
+  };
 }
 async function fetchJSON(path, blob) {
   const r = await fetch(withKey(path), { method: 'POST', headers: { 'content-type': blob.type }, body: blob });
