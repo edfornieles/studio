@@ -73,7 +73,7 @@ apps, and a Cloudflare cron job sends it for free.
 only covers one level (`*.edfornieles.com`). Two-level names need the $10/month Advanced
 Certificate add-on. Options:
 
-- **`journal.edfornieles.com`** (recommended): free, short, and served by the same Worker.
+- **`journal.edfornieles.com`** (chosen, live): free, short, and served by the same Worker.
 - **`jabber.edfornieles.com/journal`**: also free, and shares the same login.
 
 Both can exist at once. Either way it is the same app underneath, so books, Reflect notes
@@ -83,8 +83,11 @@ and the journal feed one memory.
 - The journal is the most private part. It is stored per listener in the same private KV
   store as the books (`library/_journal/<listener>/…`) and never leaves except to Claude
   (for replies and keepers) and Workers AI (for transcription).
-- By default only transcripts are kept and audio is deleted after transcription. A
-  "keep audio" switch is available if you want to hear yourself back.
+- **Audio is kept** (your choice), next to the transcript, so you can hear yourself
+  back, and so a recall answer can be replayed against the original entry. Speech is
+  compressed to about 24 kbit/s, roughly 11 MB an hour. That fits KV's limit of
+  25 MiB per file. Long-term the audio moves to Cloudflare R2, whose free tier is
+  10 GB, about 900 hours. Any entry's audio can be deleted on its own.
 - A later option is a separate journal passcode or Face ID (passkey), so someone holding
   the listening link can't read the journal.
 

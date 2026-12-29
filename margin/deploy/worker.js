@@ -308,6 +308,8 @@ export default {
       // Internal files (keys, inbox, progress) are never served directly.
       if (path.startsWith('/library/_')) return new Response('Not found', { status: 404 });
     }
+    // journal.edfornieles.com is the same Worker; its home is /journal/.
+    if (url.hostname.startsWith('journal.') && path === '/') path = '/journal/';
     if (path.endsWith('/')) path += 'index.html';
     // Keys are stored without the leading slash, e.g. "lab/index.html".
     const key = path.replace(/^\/+/, '');
