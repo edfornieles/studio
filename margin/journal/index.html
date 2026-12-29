@@ -138,7 +138,8 @@ svg:not([fill]) { fill: currentColor; }
 .part { background: var(--surface); border-radius: 12px; padding: 12px 14px; margin: 8px 0; display: grid; grid-template-columns: 26px 1fr; gap: 0 8px; }
 .part .n { font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; padding-top: 2px; }
 .part .pt { font-weight: 650; font-size: 15px; }
-.part .img { font: italic 15px/1.45 var(--serif); color: var(--soft); margin-top: 2px; }
+.part .idea { font: 16px/1.45 var(--serif); margin-top: 3px; }
+.part .img { font: italic 14px/1.45 var(--serif); color: var(--soft); margin-top: 4px; }
 .part ul { margin: 6px 0 0; padding-left: 16px; font-size: 14px; line-height: 1.5; }
 .part .mine { margin-top: 6px; font-size: 14px; line-height: 1.5; }
 .part .mine b { color: var(--accent); font-size: 12px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; margin-right: 4px; }
@@ -322,7 +323,8 @@ const day = iso => {
 };
 const clock = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-const srcName = s => s ? s.title + (s.part ? ' — ' + s.part : '') : '';
+const dateTitle = (iso, t) => `${new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })} · ${t || 'Untitled'}`;
+const srcName = s => s ? s.title + (s.author ? ' · ' + s.author : '') + (s.part ? ' — ' + s.part : '') : '';
 
 const PROMPTS = [
   'What stayed with you today?',
@@ -356,18 +358,32 @@ async function renderHome() {
     <button class="tile" id="voiceTile"><span class="ti">${I.wave}</span><b>Talk it over</b><span>${due ? `<span class="due">${due} to recall</span> · ` : ''}Discuss, or be tested out loud.</span></button>
   </div>`;
   html += `<div class="sorthead label"><span>${view === 'notes' ? 'Notes' : 'Entries'}</span><span class="sorts"><button data-view="journal" class="${view === 'journal' ? 'on' : ''}">Journal</button><button data-view="notes" class="${view === 'notes' ? 'on' : ''}">Notes</button></span></div>`;
-  const row = x => `<li><button data-id="${x.id}"><span class="x"><span class="t">${esc(x.title || 'Untitled')}</span><small>${esc(x.preview)}</small>${x.parts ? `<span class="mk">${x.parts} parts${x.partsKept ? ' · kept' : ' · not kept yet'}</span>` : x.kept ? `<span class="mk">${x.kept} kept</span>` : ''}</span><span class="d">${day(x.date)}</span></button></li>`;
+  const row = x => `<li><button data-id="${x.id}"><span class="x"><span class="t">${esc(dateTitle(x.date, x.title))}</span><small>${esc(x.preview)}</small>${x.parts ? `<span class="mk">${x.parts} parts</span>` : x.kept ? `<span class="mk">${x.kept} kept</span>` : ''}</span><span class="d">${clock(x.date)}</span></button></li>`;
+  const byDate = (items, fmt, r) => { // headed groups by day or month, newest first
+    const g = new Map(); for (const x of items) { const k = fmt(x.date); if (!g.has(k)) g.set(k, []); g.get(k).push(x); }
+    return [...g].map(([k, xs]) => `<div class="label" style="margin:16px 0 2px">${esc(k)}</div><ul class="rows">${xs.map(r).join('')}</ul>`).join('');
+  };
+  const month = d => new Date(d).toLocaleDateString([], { month: 'long', year: 'numeric' });
+  const dayName = d => new Date(d).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   if (view === 'journal') {
-    const js = index.filter(x => (x.kind || 'journal') !== 'notes' && !(x.kind === 'talk' && x.source));
-    html += js.length ? '<ul class="rows">' + js.map(row).join('') + '</ul>' : '<p class="empty">Nothing yet. Your first entry will appear here.</p>';
+    const js = index.filter(x => (x.kind || 'journal') === 'journal');
+    html += js.length ? byDate(js, month, row) : '<p class="empty">Nothing yet. Your first entry will appear here.</p>';
   } else {
     const ns = index.filter(x => x.kind === 'notes');
-    if (!ns.length) html += '<p class="empty">No notes yet. Notes are grouped by what they are about.</p>';
-    const groups = new Map();
-    for (const x of ns) { const k = x.source?.id || '-'; if (!groups.has(k)) groups.set(k, { source: x.source, items: [] }); groups.get(k).items.push(x); }
-    for (const [k, g] of groups) {
-      const n = cards.filter(c => c.source === g.source?.title).length;
-      html += `<div class="srchead"><b>${esc(g.source?.title || 'Other notes')}</b><button data-addnote="${esc(k)}">+ Notes</button></div>${n ? `<small style="color:var(--soft);font-size:12px">${n} to remember</small>` : ''}<ul class="rows">${g.items.map(row).join('')}</ul>`;
+    html += `<div class="sorthead label" style="margin-top:-6px"><span></span><span class="sorts"><button data-nsort="book" class="${nsort === 'book' ? 'on' : ''}">By book</button><button data-nsort="date" class="${nsort === 'date' ? 'on' : ''}">By date</button></span></div>`;
+    if (!ns.length) html += '<p class="empty">No notes yet. Notes are grouped by the book or text they are on.</p>';
+    // A note row names the chapter or essay; the book is the heading (or shown inline when sorting by date).
+    const nrow = withBook => x => `<li><button data-id="${x.id}"><span class="x"><span class="t">${esc(withBook ? (x.source?.title || 'Notes') + (x.source?.part || x.title ? ' — ' + (x.source?.part || x.title) : '') : (x.source?.part || x.title || 'Notes'))}</span><small>${esc(withBook ? x.preview : day(x.date) + ' · ' + x.preview)}</small>${x.parts ? `<span class="mk">${x.parts} parts</span>` : ''}</span><span class="d">${withBook ? clock(x.date) : ''}</span></button></li>`;
+    if (nsort === 'date') html += byDate(ns, dayName, nrow(true));
+    else {
+      const groups = new Map(); // one heading per book, even if the text was added more than once
+      for (const x of ns) { const k = (x.source?.title || '-').toLowerCase().trim(); if (!groups.has(k)) groups.set(k, { source: x.source, items: [] }); groups.get(k).items.push(x); }
+      for (const [, g] of groups) {
+        g.items.sort((a, b) => (a.date < b.date ? -1 : 1)); // in the order you took them, usually the book's order
+        const ids = new Set(g.items.map(x => x.id)), n = cards.filter(c => ids.has(c.entry)).length;
+        const by = g.source?.author || '';
+        html += `<div class="srchead"><b>${esc(g.source?.title || 'Other notes')}</b><button data-addnote="${esc(g.source?.id || '')}">+ Notes</button></div><small style="color:var(--soft);font-size:12px">${esc([by, n ? n + ' to remember' : ''].filter(Boolean).join(' · '))}</small><ul class="rows">${g.items.map(nrow(false)).join('')}</ul>`;
+      }
     }
   }
   body.innerHTML = html;
@@ -376,6 +392,7 @@ async function renderHome() {
   $('write').onclick = () => { openEntry(null, { kind: 'journal' }); setTimeout(() => $('input').focus(), 320); };
   $('notesTile').onclick = () => pickSource(s => startNotes(s));
   $('voiceTile').onclick = () => openVoice(due ? 'test' : 'talk');
+  body.querySelectorAll('[data-nsort]').forEach(b => b.onclick = () => { nsort = b.dataset.nsort; store.set('journal-nsort', nsort); renderHome(); });
   body.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { view = b.dataset.view; store.set('journal-view', view); renderHome(); });
   body.querySelectorAll('.rows button').forEach(b => b.onclick = () => openEntry(b.dataset.id));
   body.querySelectorAll('[data-addnote]').forEach(b => b.onclick = () => { const it = index.find(x => x.source?.id === b.dataset.addnote); startNotes({ source: b.dataset.addnote, title: it?.source?.title }); });
@@ -440,22 +457,33 @@ function newSourceSheet(done) {
     $('sGo').disabled = true; $('sMsg').textContent = 'Saving…';
     try {
       const s = await post('/sources', { title, author: $('sAuthor').value, part: $('sPart').value, text: $('sText').value, narrate: $('sNarrate').checked });
-      closeSheet(); done({ source: s.id, title: s.title });
+      closeSheet(); done({ source: s.id, title: s.title, part: s.part });
     } catch (e) { $('sGo').disabled = false; $('sMsg').textContent = e.message; }
   };
 }
 
 function startNotes({ source, title, part }) {
   if (!source) return;
-  openEntry(null, { kind: 'notes', source, part, title });
+  if (part) return openEntry(null, { kind: 'notes', source, part, title });
+  const t = title || index.find(x => x.source?.id === source)?.source?.title || '';
+  const done = index.filter(x => x.kind === 'notes' && (x.source?.title || '').toLowerCase() === t.toLowerCase() && x.source?.part);
+  openSheet(`<h2>${esc(t || 'Notes')}</h2><p class="sub">Which chapter or essay are these notes on?</p>
+    <input class="field" id="partIn" placeholder="e.g. Chapter 2, or the essay’s title" autocomplete="off">
+    ${done.length ? `<div class="label" style="margin-top:14px">Add to</div><ul class="rows">${done.map(x => `<li><button data-open="${x.id}"><span class="x"><span class="t">${esc(x.source.part)}</span><small>${day(x.date)}${x.parts ? ' · ' + x.parts + ' parts' : ''}</small></span></button></li>`).join('')}</ul>` : ''}
+    <button class="primary" id="partGo">Start notes</button>`);
+  const go = p => { closeSheet(); openEntry(null, { kind: 'notes', source, part: p || '', title: t }); };
+  $('partGo').onclick = () => go($('partIn').value.trim());
+  $('sheetBody').querySelectorAll('[data-open]').forEach(b => b.onclick = () => { closeSheet(); openEntry(b.dataset.open, null, 'notes'); });
+  setTimeout(() => $('partIn')?.focus(), 300);
 }
 
 // ---------- entry view ----------
 let entry = null, draft = null; // draft: {kind, source, part, title} for a new entry
 let busy = '', lastErr = null, editing = -1, editingKeeper = null;
+let nsort = store.get('journal-nsort') || 'book';
 let etab = 'notes', talk = null, greeting = null, talkBusy = '';
 
-function openEntry(id, newDraft) {
+function openEntry(id, newDraft, page) {
   entry = null; draft = newDraft || null; busy = ''; lastErr = null; editing = -1; editingKeeper = null;
   etab = 'notes'; talk = null; greeting = null; talkBusy = '';
   $('entry').classList.add('open');
@@ -465,8 +493,9 @@ function openEntry(id, newDraft) {
     busy = 'Opening…'; renderEntry();
     api('/e/' + id).then(e => {
       entry = e; busy = '';
-      if (e.kind === 'notes' && e.turns.some(t => t.role === 'me' && t.text)) { etab = 'talk'; loadTalk(); }
+      if (e.kind === 'notes' && e.turns.some(t => t.role === 'me' && t.text)) { etab = page || 'talk'; loadTalk(); }
       renderEntry();
+      if (e.kind === 'notes' && (e.parts || []).length === 0) autoChunk();
     }).catch(e => { busy = ''; lastErr = { message: e.message }; renderEntry(); });
   }
 }
@@ -486,7 +515,7 @@ function renderTalk() {
   const box = $('talkBox');
   let html = greeting ? `<div class="msg-ai">${esc(greeting)}</div>` : '<div class="typing">Getting your notes…</div>';
   const parts = entry?.parts || [];
-  if (greeting) html += `<div class="kacts"><button class="keep" id="tAloud">Talk out loud</button><button id="tTest">Test me on this</button>${parts.length && !entry.partsKept ? '<button id="tParts">See the parts</button>' : ''}</div>`;
+  if (greeting) html += `<div class="kacts"><button class="keep" id="tAloud">Talk out loud</button><button id="tTest">Test me on this</button>${parts.length ? '<button id="tParts">See the parts</button>' : ''}</div>`;
   if (talk?.turns?.length) {
     html += `<div class="label" style="margin:22px 0 4px">Conversation · ${day(talk.updated ? new Date(talk.updated).toISOString() : talk.date)}</div>`;
     html += talk.turns.filter((t, i) => !(i === 0 && t.role === 'claude')).map(t => t.role === 'claude' ? `<div class="msg-ai">${esc(t.text)}</div>` : `<div class="msg-me">${esc(t.text)}</div>`).join('');
@@ -534,7 +563,7 @@ const newParams = () => { // query for creating an entry
 function renderEntry() {
   const e = entry, notes = kindOf() === 'notes';
   $('when').textContent = (notes ? 'Notes · ' : '') + (e ? `${day(e.date)} · ${clock(e.date)}` : day(new Date().toISOString()));
-  $('etitle').textContent = e?.title || (notes ? (draft?.title || 'Notes') : '');
+  $('etitle').textContent = e ? dateTitle(e.date, e.title || (notes ? 'Notes' : '')) : (notes ? (draft?.title || 'Notes') : '');
   const src = e?.source || (draft?.source ? { title: draft.title, part: draft.part } : null);
   $('srcline').innerHTML = src ? `On <b>${esc(srcName(src))}</b>${src.book ? ` · <button id="listen">Listen in Jabber</button>` : ''}` : '';
   if ($('listen')) $('listen').onclick = () => EMBED ? toJabber({ type: 'open-book', book: src.book }) : (location.href = '/');
@@ -543,7 +572,7 @@ function renderEntry() {
   const turns = e?.turns || [];
   let html = '';
   if (!turns.length && !busy && !rec) html = notes
-    ? '<p class="hint">Talk through what you read, in your own words, as much or as little as you like. Afterwards Claude can chunk it into parts you’ll be tested on.</p>'
+    ? '<p class="hint">Talk through what you read, in your own words, as much or as little as you like. Claude chunks it into themes and examples for you to be tested on.</p>'
     : '<p class="hint">Talk for as long as you like. When you’re done, Claude answers briefly and suggests what might be worth keeping.</p>';
   turns.forEach((t, i) => {
     if (t.role === 'claude') { html += `<div class="msg-ai">${esc(t.text)}</div>`; return; }
@@ -589,20 +618,20 @@ function renderParts() {
   if (!show) { box.innerHTML = ''; return; }
   const ps = e.parts || [];
   if (!ps.length) {
-    box.innerHTML = `<h3>Parts</h3><div class="keeper"><div class="k">Chunk these notes into a few parts, in the order of the text, each with an image to hang it on. Those parts are what you’ll be tested on.</div><div class="kacts"><button class="keep" id="chunk">Chunk into parts</button></div></div>`;
+    box.innerHTML = `<h3>Parts</h3><div class="keeper"><div class="k">Your notes are chunked into parts automatically, in the order of the text, each with an image to hang it on. They’re what you’ll be tested on.</div><div class="kacts"><button class="keep" id="chunk">Chunk now</button></div></div>`;
     $('chunk').onclick = () => chunk();
     return;
   }
-  box.innerHTML = `<h3><span>${e.partsKept ? 'Parts · kept' : 'Parts'}</span><button id="rechunk">Redo</button></h3>${e.route ? `<p class="route">${esc(e.route)}</p>` : ''}
-    <div class="parts ${e.partsKept ? 'kept' : ''}">${ps.map((p, n) => `<div class="part"><span class="n">${n + 1}</span><div><div class="pt">${esc(p.title)}</div><div class="img">${esc(p.image)}</div>
+  box.innerHTML = `<h3><span>${e.partsKept ? 'Parts · in your recall' : 'Parts · not being tested'}</span><button id="rechunk">Redo</button></h3>${e.route ? `<p class="route">${esc(e.route)}</p>` : ''}
+    <div class="parts ${e.partsKept ? 'kept' : ''}">${ps.map((p, n) => `<div class="part"><span class="n">${n + 1}</span><div><div class="pt">${esc(p.title)}</div>${p.idea ? `<div class="idea">${esc(p.idea)}</div>` : ''}<div class="img">${esc(p.image)}</div>
     <ul>${p.points.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${p.mine.length ? `<div class="mine"><b>You</b>${esc(p.mine.join(' '))}</div>` : ''}<div class="cue"><b>Recall:</b> ${esc(p.cue)}</div>
-    ${e.partsKept ? '' : `<button class="drop" data-pdrop="${p.id}">Remove this part</button>`}</div></div>`).join('')}</div>
-    <div class="kacts">${e.partsKept ? '<button id="unkeep">Stop testing me on these</button>' : '<button class="keep" id="keepParts">Keep these parts</button>'}</div>`;
+    <button class="drop" data-pdrop="${p.id}">Remove this part</button></div></div>`).join('')}</div>
+    <div class="kacts">${e.partsKept ? '<button id="unkeep">Stop testing me on these</button>' : '<button class="keep" id="keepParts">Test me on these</button>'}</div>`;
   $('rechunk').onclick = () => {
     const how = prompt('Anything to change? (e.g. “fewer parts”, “keep the online point separate”) — or leave empty');
     if (how !== null) chunk(how);
   };
-  box.querySelectorAll('[data-pdrop]').forEach(b => b.onclick = () => saveParts(e.parts.filter(p => p.id !== b.dataset.pdrop), false));
+  box.querySelectorAll('[data-pdrop]').forEach(b => b.onclick = () => saveParts(e.parts.filter(p => p.id !== b.dataset.pdrop), e.partsKept));
   if ($('keepParts')) $('keepParts').onclick = () => saveParts(e.parts, true);
   if ($('unkeep')) $('unkeep').onclick = () => saveParts(e.parts, false);
 }
@@ -785,6 +814,17 @@ async function reply() {
   try { entry = await post('/e/' + entry.id + '/reply'); }
   catch (x) { lastErr = { message: x.status === 412 ? 'Add your Anthropic key in Jabber › Settings first.' : x.message, retry: reply }; }
   busy = ''; renderEntry(); scrollDown();
+  if (!lastErr && kindOf() === 'notes') autoChunk();
+}
+// Notes are chunked into parts automatically, and re-chunked when you add more.
+async function autoChunk() {
+  const e = entry, said = e.turns.filter(t => t.role === 'me').reduce((n, t) => n + (t.text || '').length, 0);
+  if (said < 200 || (e.partsAt || 0) >= e.turns.filter(t => t.role === 'me').length) return;
+  busy = (e.parts || []).length ? 'Updating the parts with what you added…' : 'Chunking your notes into parts…'; renderEntry();
+  try { const r = await post('/e/' + e.id + '/parts', {}); if (entry?.id === e.id) entry = r; }
+  catch (x) { if (entry?.id === e.id) lastErr = { message: 'Couldn’t make the parts: ' + x.message, retry: autoChunk }; }
+  if (entry?.id !== e.id) return;
+  busy = ''; renderEntry();
 }
 
 // ---------- voice: talk it over / test me ----------

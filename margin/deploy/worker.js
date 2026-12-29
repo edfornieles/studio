@@ -317,7 +317,7 @@ async function saveEntry(env, L, e) {
   await env.FILES.put(`library/_journal/${L}/e/${e.id}.json`, JSON.stringify(e));
   const key = `library/_journal/${L}/index.json`;
   const idx = ((await env.FILES.get(key, 'json')) || []).filter(x => x.id !== e.id);
-  idx.unshift({ id: e.id, kind: e.kind || 'journal', source: e.source ? { id: e.source.id, title: e.source.title } : null, date: e.date, title: e.title || '', preview: entryPreview(e),
+  idx.unshift({ id: e.id, kind: e.kind || 'journal', source: e.source ? { id: e.source.id, title: e.source.title, author: e.source.author || "", part: e.source.part || "" } : null, date: e.date, title: e.title || '', preview: entryPreview(e),
     kept: e.keepers.filter(k => k.status === 'kept').length, parts: (e.parts || []).length, partsKept: !!e.partsKept, updated: e.updated });
   idx.sort((a, b) => b.date.localeCompare(a.date) || b.updated - a.updated);
   await env.FILES.put(key, JSON.stringify(idx));
@@ -341,7 +341,7 @@ const REPLY_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['reply', 'title', 'keepers'],
   properties: {
     reply: { type: 'string', description: 'What you say back. Usually 1-3 sentences, ending with at most one question. Under 70 words.' },
-    title: { type: 'string', description: 'A short, plain title for the entry so far (max 7 words).' },
+    title: { type: 'string', description: 'A title of 1-4 words for the entry so far, plain and specific (no date, no quotes, no colon).' },
     keepers: {
       type: 'array', description: 'New things worth remembering from what they said (0-3). Leave empty if nothing is worth keeping yet.',
       items: {
@@ -375,7 +375,7 @@ The journal also exists to help them remember. They believe it is better to reme
 
 Today is ${new Date().toISOString().slice(0, 10)}.${e.kind === 'notes' ? `
 
-These are NOT journal entries: they are notes on a text${e.source ? ` (${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}${e.source.part ? ', ' + e.source.part : ''})` : ''}. Reply in one or two sentences: point to something that seems unclear, thin or missing from their account, or ask what they made of one part. Return no keepers (they will chunk the notes into parts instead). The title should name the text and section.` : ''}` },
+These are NOT journal entries: they are notes on a text${e.source ? ` (${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}${e.source.part ? ', ' + e.source.part : ''})` : ''}. Reply in one or two sentences: point to something that seems unclear, thin or missing from their account, or ask what they made of one part. Return no keepers (they will chunk the notes into parts instead). The title should name the section of the text (1-4 words).` : ''}` },
       { type: 'text', text: `Recent entries:\n${recent || '(none yet)'}\n\nKeepers already decided in this entry:\n${known || '(none)'}` },
     ],
     messages: msgs,
@@ -394,7 +394,7 @@ function cardsFor(e) {
   const src = e.source?.title || '';
   const out = e.keepers.filter(k => k.status === 'kept').map(k => ({ id: k.id, kind: 'keeper', text: k.text, cue: k.cue }));
   if (e.partsKept && (e.parts || []).length) {
-    e.parts.forEach((p, n) => out.push({ id: p.id, kind: 'part', n: n + 1, title: p.title, image: p.image, points: p.points, mine: p.mine, text: `${p.title}: ${p.points.join(' ')}`, cue: p.cue }));
+    e.parts.forEach((p, n) => out.push({ id: p.id, kind: 'part', n: n + 1, title: p.title, idea: p.idea, image: p.image, points: p.points, mine: p.mine, text: `${p.title}: ${p.idea || ''}`, cue: p.cue }));
     if (e.parts.length > 2) out.push({ id: e.id + 'route', kind: 'route', title: 'The whole route', text: `${e.route || ''}\n` + e.parts.map((p, n) => `${n + 1}. ${p.title} (${p.image})`).join('\n'),
       cue: `Walk through ${src ? src + (e.source.part ? ', ' + e.source.part : '') : 'these notes'} from start to finish: name each part in order, and what happens there.` });
   }
@@ -425,7 +425,7 @@ async function resolveSource(env, L, id) {
     return b && b.id ? { id, title: b.title, author: b.author || '', book: b.id } : null;
   }
   const s = (await ownSources(env, L)).find(x => x.id === id);
-  return s ? { id: s.id, title: s.title, author: s.author || '', part: s.part || '' } : null;
+  return s ? { id: s.id, title: s.title, author: s.author || '' } : null;
 }
 async function sourceContext(env, L, source, limit = 150000) {
   if (!source) return '';
@@ -454,15 +454,17 @@ const PARTS_SCHEMA = {
   properties: {
     route: { type: 'string', description: 'One sentence describing the route through the parts (the order they come in and why), so the whole can be recalled as a journey.' },
     parts: {
-      type: 'array', description: '5-7 parts, in the order of the route.',
+      type: 'array', description: '4-8 themes, in the order of the route.',
       items: {
-        type: 'object', additionalProperties: false, required: ['title', 'image', 'points', 'mine', 'cue'],
+        type: 'object', additionalProperties: false, required: ['continues', 'title', 'idea', 'image', 'instances', 'mine', 'cue'],
         properties: {
+          continues: { type: 'integer', description: 'If this part carries on one of the existing parts (same idea, perhaps extended), that part\'s number; otherwise 0.' },
           title: { type: 'string', description: 'A short memorable name for the part (2-5 words).' },
-          image: { type: 'string', description: 'One vivid, concrete image that stands for this part, taken from the source where possible (a scene, an object, a person). Under 14 words.' },
-          points: { type: 'array', items: { type: 'string' }, description: '2-4 things the source says in this part, one plain sentence each.' },
-          mine: { type: 'array', items: { type: 'string' }, description: 'The listener\'s own connections or reactions for this part, close to their words. Empty if they made none.' },
-          cue: { type: 'string', description: 'A recall question that makes them rebuild the part from memory without giving it away.' },
+          idea: { type: 'string', description: 'The theme in one plain sentence: the general point the source makes here.' },
+          image: { type: 'string', description: 'One vivid, concrete image that stands for this theme, taken from the source where possible (a scene, an object, a person). Under 14 words.' },
+          instances: { type: 'array', items: { type: 'string' }, description: 'Every concrete instance of this theme in the notes: examples, scenes, people, numbers, phrases, arguments. One short line each (under 20 words), specific rather than general. Usually 3-8.' },
+          mine: { type: 'array', items: { type: 'string' }, description: 'The listener\'s own connections or reactions for this theme, close to their words. Empty if they made none.' },
+          cue: { type: 'string', description: 'A recall question that asks for the theme and its instances without giving them away.' },
         },
       },
     },
@@ -470,18 +472,20 @@ const PARTS_SCHEMA = {
 };
 
 async function makeParts(env, L, e, instruction) {
+  const old = e.parts || [];
   const notes = e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n\n');
   if (notes.length < 200) throw err('Add a bit more to these notes first.', 400);
   const ctx = await sourceContext(env, L, e.source, 120000);
   const src = e.source ? `${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}${e.source.part ? ' — ' + e.source.part : ''}` : 'unknown source';
   const data = await claude(env, {
-    max_tokens: 8000,
+    max_tokens: 12000,
     output_config: { effort: 'medium', ...jsonOut(PARTS_SCHEMA) },
     system: [
       { type: 'text', text: `You help someone remember what they read. They have made spoken notes on a text (a speech transcript, so forgive transcription slips, and ignore any passage that is garbled nonsense). Chunk the material into 5-7 thematic parts that will be easy to recall weeks later.
 
 How to chunk:
-- Each part is one idea or movement of the text, not a list of everything. Merge small points into the part they belong to; something mentioned twice belongs in one place.
+- Each part is a THEME: one general idea of the text (stated in one sentence), followed by the list of concrete INSTANCES of it. Instances are what make a theme memorable: the examples, scenes, people, numbers, phrases and arguments. Be generous and specific with instances.
+- Coverage matters most: every concrete instance in the notes must appear in exactly one theme. Do not drop details to keep things tidy. Something mentioned twice belongs in one place.
 - Order the parts as a route that follows the text's own movement, so the whole can be recalled as a walk (or a drive) through stops. If the text has a natural setting or journey, use it.
 - Give each part a vivid concrete image as its handle, ideally a scene or object from the text itself.
 - Keep what the source says (points) separate from the listener's own links and reactions (mine). Never put their ideas in the author's mouth.
@@ -489,12 +493,20 @@ How to chunk:
 - The cue should prompt recall of the whole part without giving away the answer.` },
       ...(ctx ? [{ type: 'text', text: ctx, cache_control: { type: 'ephemeral' } }] : []),
     ],
-    messages: [{ role: 'user', content: `Source: ${src}\n\nMy notes:\n<notes>\n${notes.slice(0, 80000)}\n</notes>${instruction ? '\n\nAlso: ' + instruction : ''}` }],
+    messages: [{ role: 'user', content: `Source: ${src}\n\nMy notes:\n<notes>\n${notes.slice(0, 80000)}\n</notes>${old.length ? `\n\nExisting parts (from earlier notes; keep them stable where they still fit, so their recall history carries over, and fold new material into them or add new parts):\n${old.map((p, n) => `${n + 1}. ${p.title}: ${p.idea || ''} ${p.points.join(' ')}`).join('\n')}` : ''}${instruction ? '\n\nAlso: ' + instruction : ''}` }],
   });
   const out = JSON.parse(textOf(data));
   e.route = out.route;
-  e.parts = (out.parts || []).slice(0, 9).map(p => ({ id: newId(), title: p.title, image: p.image, points: p.points || [], mine: p.mine || [], cue: p.cue }));
-  e.partsKept = false;
+  const used = new Set();
+  e.parts = (out.parts || []).slice(0, 10).map(p => {
+    const prev = old[(p.continues | 0) - 1];
+    const id = prev && !used.has(prev.id) ? prev.id : newId(); // same id = same card = schedule kept
+    used.add(id);
+    // "points" = the instances (older parts used points for everything)
+    return { id, title: p.title, idea: p.idea || '', image: p.image, points: p.instances || [], mine: p.mine || [], cue: p.cue };
+  });
+  e.partsKept = true; // automatic: parts go straight into recall
+  e.partsAt = e.turns.filter(t => t.role === 'me').length;
   return e;
 }
 
@@ -526,7 +538,7 @@ Keep clear what the source says, what their notes say, and what you think. If yo
   });
   const say = textOf(data).trim();
   e.turns.push({ role: 'claude', text: say });
-  if (!e.title) e.title = e.source ? `Talking about ${e.source.title}` : 'Conversation';
+  if (!e.title) e.title = e.source ? e.source.title : 'Conversation';
   return say;
 }
 
@@ -543,11 +555,11 @@ async function reviewCard(env, L, cardId, answer) {
   const cards = (await env.FILES.get(key, 'json')) || [];
   const c = cards.find(x => x.id === cardId);
   if (!c) throw err('No such card.', 404);
-  const truth = [c.text, c.points?.length ? 'Points: ' + c.points.join(' ') : '', c.mine?.length ? 'Their own link: ' + c.mine.join(' ') : '', c.image ? 'Image: ' + c.image : ''].filter(Boolean).join('\n');
+  const truth = [c.text, c.points?.length ? 'Instances:\n- ' + c.points.join('\n- ') : '', c.mine?.length ? 'Their own link: ' + c.mine.join(' ') : '', c.image ? 'Image: ' + c.image : ''].filter(Boolean).join('\n');
   const data = await claude(env, {
     max_tokens: 1200,
     output_config: { effort: 'low', ...jsonOut(GRADE_SCHEMA) },
-    system: 'You check spoken recall in a memory practice app. Compare what the person said (a speech transcript, forgive slips) with what they were trying to remember. Judge meaning, not wording. Your feedback is read aloud.',
+    system: 'You check spoken recall in a memory practice app. Compare what the person said (a speech transcript, forgive slips) with what they were trying to remember. Judge meaning, not wording. For a theme with instances: 3 = the idea and most instances, 2 = the idea and a few instances, 1 = fragments, 0 = nothing. In your feedback name one or two instances they missed. Your feedback is read aloud.',
     messages: [{ role: 'user', content: `${c.source ? 'Source: ' + c.source + '\n' : ''}Question: ${c.cue}\n\nWhat they wanted to remember:\n${truth}\n\nWhat they said:\n${answer || '(nothing)'}` }],
   });
   const g = JSON.parse(textOf(data));
@@ -725,10 +737,12 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
       return json({ say, entry: e });
     }
     if (action === 'meta' && req.method === 'PUT') { // move notes to a source / change kind
-      const { kind, source } = await req.json().catch(() => ({}));
+      const { kind, source, title, part } = await req.json().catch(() => ({}));
       const e = await loadEntry(env, L, id);
       if (['journal', 'notes', 'talk'].includes(kind)) e.kind = kind;
+      if (typeof title === 'string' && title.trim()) e.title = title.trim().slice(0, 80);
       if (source !== undefined) e.source = source ? await resolveSource(env, L, source) : null;
+      if (e.source && typeof part === 'string') e.source.part = part.trim().slice(0, 200);
       await saveEntry(env, L, e); await syncCards(env, L, e);
       return json(e);
     }
@@ -741,8 +755,8 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
     if (action === 'parts' && req.method === 'PUT') {
       const { parts: ps, kept } = await req.json().catch(() => ({}));
       const e = await loadEntry(env, L, id);
-      if (Array.isArray(ps)) e.parts = ps.slice(0, 12).map(p => ({ id: /^[a-z0-9]+$/.test(p.id || '') ? p.id : newId(), title: String(p.title || '').slice(0, 200), image: String(p.image || '').slice(0, 300),
-        points: (p.points || []).map(String).slice(0, 8), mine: (p.mine || []).map(String).slice(0, 6), cue: String(p.cue || '').slice(0, 500) })).filter(p => p.title);
+      if (Array.isArray(ps)) e.parts = ps.slice(0, 12).map(p => ({ id: /^[a-z0-9]+$/.test(p.id || '') ? p.id : newId(), title: String(p.title || '').slice(0, 200), idea: String(p.idea || '').slice(0, 600), image: String(p.image || '').slice(0, 300),
+        points: (p.points || []).map(String).slice(0, 14), mine: (p.mine || []).map(String).slice(0, 6), cue: String(p.cue || '').slice(0, 500) })).filter(p => p.title);
       if (typeof kept === 'boolean') e.partsKept = kept;
       await saveEntry(env, L, e); await syncCards(env, L, e);
       return json(e);
