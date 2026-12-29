@@ -440,11 +440,24 @@ async function sourceContext(env, L, source, limit = 150000) {
     return lines.length ? `Chapters of the book (with summaries where available):\n${lines.join('\n')}`.slice(0, limit) : '';
   }
   const text = await env.FILES.get(`library/_journal/${L}/src/${source.id}.txt`);
-  return text ? `Text of the source:\n<source>\n${text.slice(0, limit)}\n</source>` : '';
+  if (!text) return '';
+  // A whole book is stored with its chapters; notes on one chapter or essay get that chapter's text.
+  const meta = (await ownSources(env, L)).find(x => x.id === source.id);
+  const chs = meta?.chapters || [];
+  if (chs.length) {
+    const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const want = norm(source.part);
+    const ch = want && (chs.find(c => norm(c.title) === want) || chs.find(c => norm(c.title).includes(want) || want.includes(norm(c.title))));
+    const contents = `Contents of the book: ${chs.map(c => c.title).join('; ')}`;
+    if (ch) return `${contents}\n\nText of "${ch.title}":\n<source>\n${text.slice(ch.start, ch.end).slice(0, limit)}\n</source>`;
+    return `${contents}\n\nText of the book (from the start):\n<source>\n${text.slice(0, limit)}\n</source>`;
+  }
+  return `Text of the source:\n<source>\n${text.slice(0, limit)}\n</source>`;
 }
-async function notesOn(env, L, sourceId, except) {
+async function notesOn(env, L, sourceId, except, part) {
   const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
-  const ids = idx.filter(x => x.source?.id === sourceId && x.id !== except && x.kind !== 'talk').slice(0, 12).map(x => x.id);
+  const same = x => (x.source?.part || '').toLowerCase() === String(part || '').toLowerCase();
+  const ids = idx.filter(x => x.source?.id === sourceId && x.id !== except && x.kind !== 'talk').sort((a, b) => same(b) - same(a)).slice(0, 12).map(x => x.id);
   const es = await Promise.all(ids.map(id => env.FILES.get(`library/_journal/${L}/e/${id}.json`, 'json')));
   return es.filter(Boolean).map(e => `--- Notes, ${e.date.slice(0, 10)}${e.title ? ' (' + e.title + ')' : ''} ---\n` + e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
     + ((e.parts || []).length ? '\nParts:\n' + e.parts.map((p, n) => `${n + 1}. ${p.title}: ${p.points.join(' ')}${p.mine.length ? ' (his link: ' + p.mine.join(' ') + ')' : ''}`).join('\n') : '')).join('\n\n');
@@ -515,7 +528,7 @@ How to chunk:
 async function talkReply(env, L, e, mode) {
   let ctx = '';
   if (e.source) {
-    ctx = `They want to talk about ${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}.\n\nTheir notes on it:\n${(await notesOn(env, L, e.source.id, e.id)) || '(no notes yet)'}\n\n${await sourceContext(env, L, e.source, 100000)}`;
+    ctx = `They want to talk about ${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}.\n\n${e.source.part ? 'In particular: ' + e.source.part + '.\n' : ''}Their notes on it:\n${(await notesOn(env, L, e.source.id, e.id, e.source.part)) || '(no notes yet)'}\n\n${await sourceContext(env, L, e.source, 100000)}`;
   } else {
     const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
     const cards = (await env.FILES.get(`library/_journal/${L}/cards.json`, 'json')) || [];
@@ -698,7 +711,7 @@ async function journal(req, env, path, L, url) {
     if (action === 'talk' && req.method === 'POST') {
       // One spoken turn in a conversation: transcribe, answer, return the words to speak.
       const { buf, ext } = await audioIn(req);
-      const e = await loadEntry(env, L, id, { kind: 'talk', source: url.searchParams.get('source') });
+      const e = await loadEntry(env, L, id, { kind: 'talk', source: url.searchParams.get('source'), part: url.searchParams.get('part') });
       if (!e.turns.length && url.searchParams.get('greeting')) e.turns.push({ role: 'claude', text: url.searchParams.get('greeting').slice(0, 2000) });
       const file = `${e.id}-${newId()}.${ext}`;
       await env.FILES.put(base + 'a/' + file, buf);
@@ -718,7 +731,7 @@ async function journal(req, env, path, L, url) {
       const cards = ((await env.FILES.get(base + 'cards.json', 'json')) || []).filter(c => c.entry === e.id);
       const due = cards.filter(c => c.due <= Date.now()).length;
       const idx = (await env.FILES.get(base + 'index.json', 'json')) || [];
-      const talkId = idx.find(x => x.kind === 'talk' && x.source?.id === e.source?.id)?.id;
+      const talkId = idx.find(x => x.kind === 'talk' && x.source?.id === e.source?.id && (x.source?.part || '') === (e.source?.part || ''))?.id;
       const talk = talkId ? await env.FILES.get(base + 'e/' + talkId + '.json', 'json') : null;
       const data = await claude(env, {
         max_tokens: 800, output_config: { effort: 'low' },
@@ -734,9 +747,9 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
       return json(e.greeting);
     }
     if (action === 'say' && req.method === 'POST') { // a typed turn in a conversation
-      const { text = '', source, greeting } = await req.json().catch(() => ({}));
+      const { text = '', source, part, greeting } = await req.json().catch(() => ({}));
       if (!text.trim()) return json({ error: 'Say something first.' }, 400);
-      const e = await loadEntry(env, L, id, { kind: 'talk', source });
+      const e = await loadEntry(env, L, id, { kind: 'talk', source, part });
       if (!e.turns.length && greeting) e.turns.push({ role: 'claude', text: String(greeting).slice(0, 2000) });
       e.turns.push({ role: 'me', text: text.trim().slice(0, 20000), audio: [], at: Date.now() });
       const say = await talkReply(env, L, e, 'talk');

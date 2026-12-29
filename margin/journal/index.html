@@ -465,16 +465,30 @@ function newSourceSheet(done) {
 function startNotes({ source, title, part }) {
   if (!source) return;
   if (part) return openEntry(null, { kind: 'notes', source, part, title });
+  if (!sources) return loadSources().catch(() => { sources = { own: [], books: [] }; }).then(() => startNotes({ source, title, part }));
   const t = title || index.find(x => x.source?.id === source)?.source?.title || '';
   const done = index.filter(x => x.kind === 'notes' && (x.source?.title || '').toLowerCase() === t.toLowerCase() && x.source?.part);
+  // If the whole text is uploaded with its chapters, pick from those.
+  const chs = (sources?.own || []).find(x => x.id === source)?.chapters || [];
+  const has = new Set(done.map(x => x.source.part.toLowerCase()));
+  let sec = '';
+  const chList = chs.length ? `<div class="label" style="margin-top:14px">Chapters</div><ul class="rows">${chs.map(c => {
+    const head = c.section && c.section !== sec ? `</ul><div class="label" style="margin:12px 0 0;font-size:11px">${esc(sec = c.section)}</div><ul class="rows">` : '';
+    return head + `<li><button data-part="${esc(c.title)}"><span class="x"><span class="t">${esc(c.title)}</span>${has.has(c.title.toLowerCase()) ? '<small>Has notes</small>' : ''}</span></button></li>`;
+  }).join('')}</ul>` : '';
   openSheet(`<h2>${esc(t || 'Notes')}</h2><p class="sub">Which chapter or essay are these notes on?</p>
-    <input class="field" id="partIn" placeholder="e.g. Chapter 2, or the essay’s title" autocomplete="off">
-    ${done.length ? `<div class="label" style="margin-top:14px">Add to</div><ul class="rows">${done.map(x => `<li><button data-open="${x.id}"><span class="x"><span class="t">${esc(x.source.part)}</span><small>${day(x.date)}${x.parts ? ' · ' + x.parts + ' parts' : ''}</small></span></button></li>`).join('')}</ul>` : ''}
-    <button class="primary" id="partGo">Start notes</button>`);
-  const go = p => { closeSheet(); openEntry(null, { kind: 'notes', source, part: p || '', title: t }); };
-  $('partGo').onclick = () => go($('partIn').value.trim());
+    ${chs.length ? '' : '<input class="field" id="partIn" placeholder="e.g. Chapter 2, or the essay’s title" autocomplete="off">'}
+    ${done.length && !chs.length ? `<div class="label" style="margin-top:14px">Add to</div><ul class="rows">${done.map(x => `<li><button data-open="${x.id}"><span class="x"><span class="t">${esc(x.source.part)}</span><small>${day(x.date)}${x.parts ? ' · ' + x.parts + ' parts' : ''}</small></span></button></li>`).join('')}</ul>` : ''}
+    ${chList}
+    ${chs.length ? '' : '<button class="primary" id="partGo">Start notes</button>'}`);
+  const go = p => {
+    const had = done.find(x => x.source.part.toLowerCase() === (p || '').toLowerCase());
+    closeSheet(); had ? openEntry(had.id, null, 'notes') : openEntry(null, { kind: 'notes', source, part: p || '', title: t });
+  };
+  if ($('partGo')) $('partGo').onclick = () => go($('partIn').value.trim());
+  $('sheetBody').querySelectorAll('[data-part]').forEach(b => b.onclick = () => go(b.dataset.part));
   $('sheetBody').querySelectorAll('[data-open]').forEach(b => b.onclick = () => { closeSheet(); openEntry(b.dataset.open, null, 'notes'); });
-  setTimeout(() => $('partIn')?.focus(), 300);
+  if (!chs.length) setTimeout(() => $('partIn')?.focus(), 300);
 }
 
 // ---------- entry view ----------
@@ -503,7 +517,7 @@ function openEntry(id, newDraft, page) {
 // The Talk page of a set of notes: a welcome, then the conversation about this text.
 async function loadTalk(fresh) {
   const e = entry; if (!e) return;
-  const tid = index.find(x => x.kind === 'talk' && x.source?.id === e.source?.id)?.id;
+  const tid = index.find(x => x.kind === 'talk' && x.source?.id === e.source?.id && (x.source?.part || '') === (e.source?.part || ''))?.id;
   const [g, t] = await Promise.all([
     post('/e/' + e.id + '/greet' + (fresh ? '?fresh=1' : '')).catch(x => ({ text: x.status === 412 ? 'Add your Anthropic key in Jabber › Settings to talk about these notes.' : 'What would you like to talk about?' })),
     tid ? api('/e/' + tid).catch(() => null) : null,
@@ -522,7 +536,7 @@ function renderTalk() {
   }
   if (talkBusy) html += `<div class="typing">${esc(talkBusy)}</div>`;
   box.innerHTML = html;
-  if ($('tAloud')) $('tAloud').onclick = () => openVoice('talk', entry.source.id, srcName(entry.source), { talkId: talk?.id, greeting, from: entry.id });
+  if ($('tAloud')) $('tAloud').onclick = () => openVoice('talk', entry.source.id, srcName(entry.source), { talkId: talk?.id, greeting, from: entry.id, part: entry.source.part });
   if ($('tTest')) $('tTest').onclick = () => openVoice('test', entry.source.id, srcName(entry.source), { entryOnly: entry.id, from: entry.id });
   if ($('tParts')) $('tParts').onclick = () => { etab = 'parts'; renderEntry(); };
 }
@@ -532,7 +546,7 @@ async function sayTyped(text) {
   if (!talk.turns.length && greeting) talk.turns.push({ role: 'claude', text: greeting });
   talk.turns.push({ role: 'me', text });
   talkBusy = 'Claude is thinking…'; renderEntry(); scrollDown();
-  try { const r = await post('/e/' + id + '/say', { text, source: e.source.id, greeting }); talk = r.entry; }
+  try { const r = await post('/e/' + id + '/say', { text, source: e.source.id, part: e.source.part, greeting }); talk = r.entry; }
   catch (x) { lastErr = { message: x.message }; }
   talkBusy = ''; renderEntry(); scrollDown();
 }
@@ -835,7 +849,7 @@ const V = { mode: 'talk', source: null, sourceTitle: '', state: 'idle', entryId:
 const orb = $('orb'), voiceOut = $('voiceOut');
 
 function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
-  Object.assign(V, { mode, source, sourceTitle, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, queue: [], i: 0, scores: [], heard: '', said: '' });
+  Object.assign(V, { mode, source, sourceTitle, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
   $('voice').classList.add('open'); document.body.style.overflow = 'hidden';
   renderVoice();
 }
@@ -943,7 +957,7 @@ async function onHeard(l) {
       V.heard = res.heard;
       V.said = res.say + (next ? ` Next. ${next.cue}` : ` That’s all ${V.queue.length}. ${summaryLine()}`);
     } else {
-      const qs = new URLSearchParams({ mode: 'talk' }); if (V.source && V.entryId === 'new') qs.set('source', V.source);
+      const qs = new URLSearchParams({ mode: 'talk' }); if (V.source && V.entryId === 'new') { qs.set('source', V.source); if (V.part) qs.set('part', V.part); }
       if (V.entryId === 'new' && V.greeting) qs.set('greeting', V.greeting);
       res = await (await fetchJSON(`${API}/e/${V.entryId}/talk?${qs}`, blob)).json();
       if (res.error) throw new Error(res.error);
