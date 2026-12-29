@@ -100,6 +100,11 @@ svg:not([fill]) { fill: currentColor; }
 .rfchap { font-size: 17px; font-weight: 650; text-align: center; margin-top: 4px; line-height: 1.3; min-height: 1.3em; }
 .srcline { text-align: center; font-size: 13px; color: var(--soft); margin-top: 4px; }
 .srcline button { color: var(--accent); font-weight: 600; }
+.modes { display: flex; gap: 6px; justify-content: center; margin: 14px 0 4px; }
+.modes button { font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: 16px; color: var(--soft); background: var(--raised); }
+.modes button.on { background: var(--ink); color: var(--bg); }
+.welcome { margin-top: 18px; }
+.welcome .kacts { justify-content: flex-start; margin: 4px 0 6px; }
 .thread { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
 .msg-ai, .msg-me { max-width: 88%; padding: 10px 13px; border-radius: 14px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
 .msg-ai { align-self: flex-start; background: var(--surface); font-family: var(--serif); font-size: 16px; }
@@ -208,6 +213,8 @@ svg:not([fill]) { fill: currentColor; }
     <div class="ptop"><button class="ic" id="close" aria-label="Close"></button><span class="where" id="when"></span><button class="savenote" id="done">Done</button></div>
     <div class="rfchap" id="etitle"></div>
     <div class="srcline" id="srcline"></div>
+    <div class="modes" id="etabs" hidden><button data-etab="talk">Talk</button><button data-etab="parts">Parts</button><button data-etab="notes">My notes</button></div>
+    <div class="thread welcome" id="talkBox" hidden></div>
     <div class="thread" id="thread"></div>
     <div id="status"></div>
     <div class="notesec" id="partsBox" hidden></div>
@@ -354,7 +361,7 @@ async function renderHome() {
     const js = index.filter(x => (x.kind || 'journal') !== 'notes' && !(x.kind === 'talk' && x.source));
     html += js.length ? '<ul class="rows">' + js.map(row).join('') + '</ul>' : '<p class="empty">Nothing yet. Your first entry will appear here.</p>';
   } else {
-    const ns = index.filter(x => x.kind === 'notes' || (x.kind === 'talk' && x.source));
+    const ns = index.filter(x => x.kind === 'notes');
     if (!ns.length) html += '<p class="empty">No notes yet. Notes are grouped by what they are about.</p>';
     const groups = new Map();
     for (const x of ns) { const k = x.source?.id || '-'; if (!groups.has(k)) groups.set(k, { source: x.source, items: [] }); groups.get(k).items.push(x); }
@@ -446,17 +453,61 @@ function startNotes({ source, title, part }) {
 // ---------- entry view ----------
 let entry = null, draft = null; // draft: {kind, source, part, title} for a new entry
 let busy = '', lastErr = null, editing = -1, editingKeeper = null;
+let etab = 'notes', talk = null, greeting = null, talkBusy = '';
 
 function openEntry(id, newDraft) {
   entry = null; draft = newDraft || null; busy = ''; lastErr = null; editing = -1; editingKeeper = null;
+  etab = 'notes'; talk = null; greeting = null; talkBusy = '';
   $('entry').classList.add('open');
   document.body.style.overflow = 'hidden';
   renderEntry();
   if (id) {
     busy = 'Opening…'; renderEntry();
-    api('/e/' + id).then(e => { entry = e; busy = ''; renderEntry(); }).catch(e => { busy = ''; lastErr = { message: e.message }; renderEntry(); });
+    api('/e/' + id).then(e => {
+      entry = e; busy = '';
+      if (e.kind === 'notes' && e.turns.some(t => t.role === 'me' && t.text)) { etab = 'talk'; loadTalk(); }
+      renderEntry();
+    }).catch(e => { busy = ''; lastErr = { message: e.message }; renderEntry(); });
   }
 }
+
+// The Talk page of a set of notes: a welcome, then the conversation about this text.
+async function loadTalk(fresh) {
+  const e = entry; if (!e) return;
+  const tid = index.find(x => x.kind === 'talk' && x.source?.id === e.source?.id)?.id;
+  const [g, t] = await Promise.all([
+    post('/e/' + e.id + '/greet' + (fresh ? '?fresh=1' : '')).catch(x => ({ text: x.status === 412 ? 'Add your Anthropic key in Jabber › Settings to talk about these notes.' : 'What would you like to talk about?' })),
+    tid ? api('/e/' + tid).catch(() => null) : null,
+  ]);
+  if (entry !== e) return;
+  greeting = g.text; talk = t; renderEntry();
+}
+function renderTalk() {
+  const box = $('talkBox');
+  let html = greeting ? `<div class="msg-ai">${esc(greeting)}</div>` : '<div class="typing">Getting your notes…</div>';
+  const parts = entry?.parts || [];
+  if (greeting) html += `<div class="kacts"><button class="keep" id="tAloud">Talk out loud</button><button id="tTest">Test me on this</button>${parts.length && !entry.partsKept ? '<button id="tParts">See the parts</button>' : ''}</div>`;
+  if (talk?.turns?.length) {
+    html += `<div class="label" style="margin:22px 0 4px">Conversation · ${day(talk.updated ? new Date(talk.updated).toISOString() : talk.date)}</div>`;
+    html += talk.turns.filter((t, i) => !(i === 0 && t.role === 'claude')).map(t => t.role === 'claude' ? `<div class="msg-ai">${esc(t.text)}</div>` : `<div class="msg-me">${esc(t.text)}</div>`).join('');
+  }
+  if (talkBusy) html += `<div class="typing">${esc(talkBusy)}</div>`;
+  box.innerHTML = html;
+  if ($('tAloud')) $('tAloud').onclick = () => openVoice('talk', entry.source.id, srcName(entry.source), { talkId: talk?.id, greeting, from: entry.id });
+  if ($('tTest')) $('tTest').onclick = () => openVoice('test', entry.source.id, srcName(entry.source), { entryOnly: entry.id, from: entry.id });
+  if ($('tParts')) $('tParts').onclick = () => { etab = 'parts'; renderEntry(); };
+}
+async function sayTyped(text) {
+  const e = entry, id = talk?.id || 'new';
+  talk = talk || { turns: [] };
+  if (!talk.turns.length && greeting) talk.turns.push({ role: 'claude', text: greeting });
+  talk.turns.push({ role: 'me', text });
+  talkBusy = 'Claude is thinking…'; renderEntry(); scrollDown();
+  try { const r = await post('/e/' + id + '/say', { text, source: e.source.id, greeting }); talk = r.entry; }
+  catch (x) { lastErr = { message: x.message }; }
+  talkBusy = ''; renderEntry(); scrollDown();
+}
+document.querySelectorAll('[data-etab]').forEach(b => b.onclick = () => { etab = b.dataset.etab; renderEntry(); $('scroller').scrollTop = 0; });
 function closeEntry() {
   if (rec) cancelRecording();
   $('player').pause();
@@ -515,6 +566,19 @@ function renderEntry() {
   });
   renderParts();
   renderKeepers();
+  // Notes have three pages: Talk (welcome + conversation), Parts, My notes.
+  const paged = notes && !!e && e.turns.some(t => t.role === 'me' && t.text);
+  $('etabs').hidden = !paged;
+  if (!paged) etab = 'notes';
+  document.querySelectorAll('[data-etab]').forEach(b => b.classList.toggle('on', b.dataset.etab === etab));
+  $('talkBox').hidden = etab !== 'talk';
+  if (etab === 'talk') renderTalk();
+  $('thread').hidden = $('status').hidden = paged && etab !== 'notes';
+  if (paged && etab !== 'parts') $('partsBox').hidden = true;
+  if (paged && etab === 'parts') $('partsBox').hidden = false;
+  if (paged && etab !== 'notes') $('keepers').hidden = true;
+  $('composer').hidden = !!rec || (paged && etab === 'parts');
+  $('input').placeholder = paged && etab === 'talk' ? 'Ask or say something…' : notes ? 'Talk through what you read, or write…' : 'Talk, or write…';
 }
 
 // ---------- parts (notes, chunked for recall) ----------
@@ -609,6 +673,7 @@ $('send').onclick = async () => {
   const text = input.value.trim();
   if (!text || busy) return;
   input.value = ''; input.oninput();
+  if (etab === 'talk' && kindOf() === 'notes' && entry) return sayTyped(text);
   const id = entry?.id || 'new';
   if (!entry) entry = { id: 'new', kind: kindOf(), date: new Date().toISOString(), turns: [], keepers: [] };
   entry.turns.push({ role: 'me', text, audio: [] });
@@ -625,7 +690,7 @@ $('send').onclick = async () => {
 const PIECE_MS = 5 * 60 * 1000;
 let rec = null;
 let uploads = Promise.resolve(), pendingPieces = 0;
-$('mic').onclick = () => startRecording();
+$('mic').onclick = () => (etab === 'talk' && kindOf() === 'notes' && entry ? $('tAloud')?.click() : startRecording());
 $('rstop').onclick = () => stopRecording();
 $('rcancel').onclick = () => { if (confirm('Discard this recording?')) cancelRecording(); };
 
@@ -729,15 +794,17 @@ async function reply() {
 const V = { mode: 'talk', source: null, sourceTitle: '', state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '', ctx: null, unlocked: false };
 const orb = $('orb'), voiceOut = $('voiceOut');
 
-function openVoice(mode, source = null, sourceTitle = '') {
-  Object.assign(V, { mode, source, sourceTitle, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' });
+function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
+  Object.assign(V, { mode, source, sourceTitle, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, queue: [], i: 0, scores: [], heard: '', said: '' });
   $('voice').classList.add('open'); document.body.style.overflow = 'hidden';
   renderVoice();
 }
 function closeVoice() {
   stopListening(true); stopSpeaking();
   V.state = 'idle';
-  $('voice').classList.remove('open'); document.body.style.overflow = '';
+  $('voice').classList.remove('open');
+  if (V.from && entry?.id === V.from) { api('').then(i => { index = i; loadTalk(); }); return; } // back to the notes' Talk page
+  document.body.style.overflow = '';
   renderHome();
 }
 $('vclose').onclick = closeVoice; $('vend').onclick = closeVoice;
@@ -746,7 +813,7 @@ document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = () => { if (V
 function renderVoice() {
   document.querySelectorAll('[data-vmode]').forEach(b => b.classList.toggle('on', b.dataset.vmode === V.mode));
   $('vwhere').textContent = V.mode === 'test' ? 'Test me' : 'Talk it over';
-  const due = dueCards().filter(c => !V.sourceTitle || c.source === V.sourceTitle).length;
+  const due = dueCards().filter(c => V.entryOnly ? c.entry === V.entryOnly : (!V.sourceTitle || c.source === V.sourceTitle)).length;
   $('vsrc').innerHTML = V.mode === 'test'
     ? `${V.sourceTitle ? 'On <b>' + esc(V.sourceTitle) + '</b>' : 'Everything you’ve kept'} · ${due} due · <button id="vpick">Change</button>`
     : `About <b>${esc(V.sourceTitle || 'anything')}</b> · <button id="vpick">Change</button>`;
@@ -837,6 +904,7 @@ async function onHeard(l) {
       V.said = res.say + (next ? ` Next. ${next.cue}` : ` That’s all ${V.queue.length}. ${summaryLine()}`);
     } else {
       const qs = new URLSearchParams({ mode: 'talk' }); if (V.source && V.entryId === 'new') qs.set('source', V.source);
+      if (V.entryId === 'new' && V.greeting) qs.set('greeting', V.greeting);
       res = await (await fetchJSON(`${API}/e/${V.entryId}/talk?${qs}`, blob)).json();
       if (res.error) throw new Error(res.error);
       V.entryId = res.entry.id; V.heard = res.heard;
@@ -884,10 +952,10 @@ const renderHomeQuiet = () => api('/cards').then(c => { cards = c; }).catch(() =
 
 async function startTest() {
   cards = await api('/cards').catch(() => cards);
-  let pool = cards.filter(c => !V.sourceTitle || c.source === V.sourceTitle);
+  let pool = cards.filter(c => V.entryOnly ? c.entry === V.entryOnly : (!V.sourceTitle || c.source === V.sourceTitle));
   let due = pool.filter(c => c.due <= Date.now()).sort((a, b) => a.due - b.due);
   let intro;
-  if (!pool.length) { V.said = 'There’s nothing to test yet. Keep some points or parts first.'; renderVoice(); return; }
+  if (!pool.length) { V.said = V.entryOnly ? 'There’s nothing to test on these notes yet. Open Parts and tap “Keep these parts” first.' : 'There’s nothing to test yet. Keep some points or parts first.'; renderVoice(); return; }
   if (due.length) intro = due.length === 1 ? 'One to recall today.' : `${Math.min(due.length, 6)} to recall today.`;
   else { due = pool.slice().sort((a, b) => (a.last || 0) - (b.last || 0)).slice(0, 3); intro = 'Nothing is due yet, so here are a few to practise anyway.'; }
   V.queue = due.slice(0, 6); V.i = 0; V.scores = []; V.heard = '';

@@ -413,6 +413,8 @@ async function syncCards(env, L, e, removed) {
   await env.FILES.put(key, JSON.stringify(keep));
 }
 
+const srcName2 = s => s ? s.title + (s.author ? ' by ' + s.author : '') + (s.part ? ', ' + s.part : '') : 'unknown';
+
 // ---------- sources: what notes are about ----------
 // Your own sources (title, author, optional uploaded text) live in
 // sources.json + src/<id>.txt; Jabber books are sources too ("book:<id>").
@@ -681,6 +683,7 @@ async function journal(req, env, path, L, url) {
       // One spoken turn in a conversation: transcribe, answer, return the words to speak.
       const { buf, ext } = await audioIn(req);
       const e = await loadEntry(env, L, id, { kind: 'talk', source: url.searchParams.get('source') });
+      if (!e.turns.length && url.searchParams.get('greeting')) e.turns.push({ role: 'claude', text: url.searchParams.get('greeting').slice(0, 2000) });
       const file = `${e.id}-${newId()}.${ext}`;
       await env.FILES.put(base + 'a/' + file, buf);
       const heard = buf.byteLength > 2000 ? await transcribe(env, buf) : '';
@@ -688,6 +691,38 @@ async function journal(req, env, path, L, url) {
       const say = heard ? await talkReply(env, L, e, url.searchParams.get('mode')) : '';
       await saveEntry(env, L, e);
       return json({ heard, say, entry: e });
+    }
+    if (action === 'greet' && req.method === 'POST') {
+      // The welcome on a set of notes: a short, specific invitation to talk or be tested.
+      const e = await loadEntry(env, L, id);
+      if (e.greeting && Date.now() - e.greeting.at < 6 * 3600000 && !url.searchParams.get('fresh')) return json(e.greeting);
+      const cards = ((await env.FILES.get(base + 'cards.json', 'json')) || []).filter(c => c.entry === e.id);
+      const due = cards.filter(c => c.due <= Date.now()).length;
+      const idx = (await env.FILES.get(base + 'index.json', 'json')) || [];
+      const talkId = idx.find(x => x.kind === 'talk' && x.source?.id === e.source?.id)?.id;
+      const talk = talkId ? await env.FILES.get(base + 'e/' + talkId + '.json', 'json') : null;
+      const data = await claude(env, {
+        max_tokens: 800, output_config: { effort: 'low' },
+        system: `You greet someone who has just opened their notes on a text in Jabber Journal, where they talk things over and get tested to remember what they read. Write 2-3 short spoken-style sentences (under 55 words), no lists or markdown. Be specific to their notes: pick one live thread worth talking about (a tension, something thin, a link they made), and offer that or a test. Don't summarise the notes back to them and don't flatter.`,
+        messages: [{ role: 'user', content: `Text: ${srcName2(e.source)}
+Parts: ${(e.parts || []).map(p => p.title).join('; ') || '(not chunked yet)'}${e.parts?.length ? (e.partsKept ? ' (kept, being tested)' : ' (not kept yet)') : ''}
+Due to recall today: ${due}
+${talk ? 'Last conversation ended with:\n' + talk.turns.slice(-4).map(t => (t.role === 'claude' ? 'AI: ' : 'ME: ') + t.text).join('\n') + '\n' : ''}
+Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n').slice(0, 20000)}` }],
+      });
+      e.greeting = { at: Date.now(), text: textOf(data).trim(), due };
+      await env.FILES.put(base + 'e/' + e.id + '.json', JSON.stringify(e));
+      return json(e.greeting);
+    }
+    if (action === 'say' && req.method === 'POST') { // a typed turn in a conversation
+      const { text = '', source, greeting } = await req.json().catch(() => ({}));
+      if (!text.trim()) return json({ error: 'Say something first.' }, 400);
+      const e = await loadEntry(env, L, id, { kind: 'talk', source });
+      if (!e.turns.length && greeting) e.turns.push({ role: 'claude', text: String(greeting).slice(0, 2000) });
+      e.turns.push({ role: 'me', text: text.trim().slice(0, 20000), audio: [], at: Date.now() });
+      const say = await talkReply(env, L, e, 'talk');
+      await saveEntry(env, L, e);
+      return json({ say, entry: e });
     }
     if (action === 'meta' && req.method === 'PUT') { // move notes to a source / change kind
       const { kind, source } = await req.json().catch(() => ({}));
