@@ -4,6 +4,7 @@ const TYPES = {
   html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8',
   json: 'application/json; charset=utf-8', webmanifest: 'application/manifest+json', mp3: 'audio/mpeg',
   png: 'image/png', jpg: 'image/jpeg', pdf: 'application/pdf', md: 'text/markdown; charset=utf-8', svg: 'image/svg+xml',
+  m4a: 'audio/mp4', webm: 'audio/webm', ogg: 'audio/ogg', wav: 'audio/wav',
 };
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -279,6 +280,221 @@ async function ai(req, env, path, listener, url) {
   }
 }
 
+// ---------- Journal: speak, Claude listens, keepers ----------
+// Per listener, under library/_journal/<listener>/:
+//   index.json       [{id, date, title, preview, kept, updated}]  newest first
+//   e/<id>.json      {id, date, title, turns:[{role:'me'|'claude', text, audio:[file]}], keepers:[...]}
+//   a/<file>         the recordings (kept, so you can hear yourself back)
+//   cards.json       accepted keepers, with a review schedule (used by part 2)
+const MAX_AUDIO = 24 * 1024 * 1024;
+const AUDIO_EXT = { 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'm4a', 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/wav': 'wav' };
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const err = (message, status) => Object.assign(new Error(message), { status });
+
+function b64(buf) {
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+async function transcribe(env, buf) {
+  if (!env.AI) throw err('Transcription is not switched on.', 503);
+  const r = await env.AI.run('@cf/openai/whisper-large-v3-turbo', {
+    audio: b64(buf), task: 'transcribe', vad_filter: true,
+    initial_prompt: 'A spoken journal entry. Names that may come up: Jabber, Claude, Mother, Rachel Cusk, Coventry, Piaget, Kegan.',
+  });
+  return (r?.text || '').trim();
+}
+
+function entryPreview(e) {
+  const me = e.turns.find(t => t.role === 'me' && t.text);
+  return me ? me.text.slice(0, 140) : '';
+}
+
+async function saveEntry(env, L, e) {
+  e.updated = Date.now();
+  await env.FILES.put(`library/_journal/${L}/e/${e.id}.json`, JSON.stringify(e));
+  const key = `library/_journal/${L}/index.json`;
+  const idx = ((await env.FILES.get(key, 'json')) || []).filter(x => x.id !== e.id);
+  idx.unshift({ id: e.id, date: e.date, title: e.title || '', preview: entryPreview(e), kept: e.keepers.filter(k => k.status === 'kept').length, updated: e.updated });
+  idx.sort((a, b) => b.date.localeCompare(a.date) || b.updated - a.updated);
+  await env.FILES.put(key, JSON.stringify(idx));
+}
+
+async function loadEntry(env, L, id, create) {
+  if (id === 'new' && create) return { id: newId(), date: new Date().toISOString(), title: '', turns: [], keepers: [] };
+  if (!/^[a-z0-9]+$/.test(id || '')) throw err('bad entry', 400);
+  const e = await env.FILES.get(`library/_journal/${L}/e/${id}.json`, 'json');
+  if (!e) throw err('No such entry.', 404);
+  return e;
+}
+
+const REPLY_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['reply', 'title', 'keepers'],
+  properties: {
+    reply: { type: 'string', description: 'What you say back. Usually 1-3 sentences, ending with at most one question. Under 70 words.' },
+    title: { type: 'string', description: 'A short, plain title for the entry so far (max 7 words).' },
+    keepers: {
+      type: 'array', description: 'New things worth remembering from what they said (0-3). Leave empty if nothing is worth keeping yet.',
+      items: {
+        type: 'object', additionalProperties: false, required: ['text', 'cue'],
+        properties: {
+          text: { type: 'string', description: 'The point, in their own voice (first person), as close to their words as possible. One or two sentences.' },
+          cue: { type: 'string', description: 'A question that prompts them to rebuild the point from memory without giving it away.' },
+        },
+      },
+    },
+  },
+};
+
+async function journalReply(env, L, e) {
+  const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
+  const recent = idx.filter(x => x.id !== e.id).slice(0, 8).map(x => `${x.date.slice(0, 10)}: ${x.title || x.preview}`).join('\n');
+  const known = e.keepers.filter(k => k.status !== 'suggested').map(k => `- (${k.status}) ${k.text}`).join('\n');
+  const convo = e.turns.map(t => ({ role: t.role === 'claude' ? 'assistant' : 'user', content: t.text || '(silence)' }));
+  // The API needs alternating turns starting with the user; merge any runs.
+  const msgs = [];
+  for (const m of convo) { if (msgs.length && msgs.at(-1).role === m.role) msgs.at(-1).content += '\n\n' + m.content; else msgs.push({ ...m }); }
+  if (!msgs.length || msgs[0].role !== 'user') msgs.unshift({ role: 'user', content: '(starting an entry)' });
+  if (msgs.at(-1).role !== 'user') throw err('Say something first.', 400);
+  const data = await claude(env, {
+    max_tokens: 2500,
+    output_config: { effort: 'low', ...jsonOut(REPLY_SCHEMA) },
+    system: [
+      { type: 'text', text: `You are the listener in Jabber Journal, a spoken journal. The person talks (their words reach you as a speech transcript, so forgive transcription slips) and you answer briefly, like a good friend who is paying attention: reflect back the thing that seems to matter, and ask at most one question that helps them go further. No advice unless asked, no therapy-speak, no praise, no summaries of what they just said. Plain text, no markdown.
+
+The journal also exists to help them remember. They believe it is better to remember slowly than not at all, and they read and listen to books (in the Jabber app) and want to keep the ideas. So also suggest "keepers": the one to three things from what they said that are worth carrying for months, such as an insight, an idea from a book and what they made of it, a decision, or a connection. Ordinary news about their day is not a keeper unless it carries meaning. Do not repeat keepers they already have or have dropped. It is fine to suggest none.
+
+Today is ${new Date().toISOString().slice(0, 10)}.` },
+      { type: 'text', text: `Recent entries:\n${recent || '(none yet)'}\n\nKeepers already decided in this entry:\n${known || '(none)'}` },
+    ],
+    messages: msgs,
+  });
+  const out = JSON.parse(textOf(data));
+  e.turns.push({ role: 'claude', text: out.reply });
+  if (out.title) e.title = out.title;
+  e.keepers = e.keepers.filter(k => k.status !== 'suggested').concat((out.keepers || []).slice(0, 3).map(k => ({ id: newId(), text: k.text, cue: k.cue, status: 'suggested' })));
+  return e;
+}
+
+async function syncCards(env, L, e) {
+  const key = `library/_journal/${L}/cards.json`;
+  const cards = (await env.FILES.get(key, 'json')) || [];
+  const byId = new Map(cards.map(c => [c.id, c]));
+  for (const k of e.keepers) {
+    if (k.status === 'kept') {
+      const c = byId.get(k.id);
+      if (c) Object.assign(c, { text: k.text, cue: k.cue });
+      else byId.set(k.id, { id: k.id, entry: e.id, text: k.text, cue: k.cue, created: Date.now(), due: Date.now() + 86400000, interval: 1, reps: 0 });
+    } else byId.delete(k.id);
+  }
+  // Remove cards of keepers that belonged to this entry but no longer exist.
+  const ids = new Set(e.keepers.map(k => k.id));
+  for (const [id, c] of byId) if (c.entry === e.id && !ids.has(id)) byId.delete(id);
+  await env.FILES.put(key, JSON.stringify([...byId.values()]));
+}
+
+async function journal(req, env, path, L, url) {
+  const parts = path.split('/').slice(3); // after /library/_journal/
+  const base = `library/_journal/${L}/`;
+  try {
+    if (!parts.length || parts[0] === '') return json((await env.FILES.get(base + 'index.json', 'json')) || []);
+    if (parts[0] === 'cards') return json((await env.FILES.get(base + 'cards.json', 'json')) || []);
+    if (parts[0] === 'a' && parts[1] && /^[a-z0-9-]+\.[a-z0-9]+$/.test(parts[1])) {
+      const body = await env.FILES.get(base + 'a/' + parts[1], 'arrayBuffer');
+      if (!body) return new Response('Not found', { status: 404 });
+      return serveBytes(req, body, TYPES[parts[1].split('.').pop()] || 'application/octet-stream', 'private, max-age=86400');
+    }
+    if (parts[0] !== 'e') return json({ error: 'unknown' }, 404);
+    const [, id, action] = parts;
+    if (!action && req.method === 'GET') return json(await loadEntry(env, L, id));
+    if (!action && req.method === 'DELETE') {
+      const e = await loadEntry(env, L, id);
+      for (const t of e.turns) for (const f of t.audio || []) await env.FILES.delete(base + 'a/' + f);
+      await env.FILES.delete(base + 'e/' + id + '.json');
+      const idx = ((await env.FILES.get(base + 'index.json', 'json')) || []).filter(x => x.id !== id);
+      await env.FILES.put(base + 'index.json', JSON.stringify(idx));
+      e.keepers = []; await syncCards(env, L, e);
+      return json({ ok: true });
+    }
+    if (action === 'audio' && req.method === 'POST') {
+      // One recording segment. ?cont=1 appends it to the last thing they said
+      // (long recordings are sent in ~5 minute pieces).
+      const type = (req.headers.get('content-type') || '').split(';')[0].trim();
+      const ext = AUDIO_EXT[type];
+      if (!ext) return json({ error: `Unsupported audio type ${type}` }, 415);
+      const buf = await req.arrayBuffer();
+      if (buf.byteLength > MAX_AUDIO) return json({ error: 'That recording piece is too large.' }, 413);
+      const e = await loadEntry(env, L, id, true);
+      const file = `${e.id}-${newId()}.${ext}`;
+      await env.FILES.put(base + 'a/' + file, buf);
+      let text = '';
+      try { text = buf.byteLength > 2000 ? await transcribe(env, buf) : ''; }
+      catch (x) { text = ''; e.lastError = 'Transcription failed: ' + x.message; }
+      const last = e.turns.at(-1);
+      if (url.searchParams.get('cont') && last && last.role === 'me') { last.text = [last.text, text].filter(Boolean).join(' '); last.audio.push(file); }
+      else e.turns.push({ role: 'me', text, audio: [file], at: Date.now() });
+      await saveEntry(env, L, e);
+      return json(e);
+    }
+    if (action === 'text' && req.method === 'POST') {
+      const { text = '' } = await req.json().catch(() => ({}));
+      if (!text.trim()) return json({ error: 'Nothing written.' }, 400);
+      const e = await loadEntry(env, L, id, true);
+      e.turns.push({ role: 'me', text: text.trim().slice(0, 50000), audio: [], at: Date.now() });
+      await saveEntry(env, L, e);
+      return json(e);
+    }
+    if (action === 'turn' && req.method === 'PUT') { // fix a transcript
+      const { i, text = '' } = await req.json().catch(() => ({}));
+      const e = await loadEntry(env, L, id);
+      if (!e.turns[i] || e.turns[i].role !== 'me') return json({ error: 'bad turn' }, 400);
+      e.turns[i].text = String(text).slice(0, 50000);
+      await saveEntry(env, L, e);
+      return json(e);
+    }
+    if (action === 'reply' && req.method === 'POST') {
+      const e = await journalReply(env, L, await loadEntry(env, L, id));
+      delete e.lastError;
+      await saveEntry(env, L, e);
+      return json(e);
+    }
+    if (action === 'keepers' && req.method === 'PUT') {
+      const { keepers } = await req.json().catch(() => ({}));
+      if (!Array.isArray(keepers)) return json({ error: 'keepers' }, 400);
+      const e = await loadEntry(env, L, id);
+      e.keepers = keepers.slice(0, 50).map(k => ({ id: /^[a-z0-9]+$/.test(k.id || '') ? k.id : newId(), text: String(k.text || '').slice(0, 2000), cue: String(k.cue || '').slice(0, 500), status: ['kept', 'dropped', 'suggested'].includes(k.status) ? k.status : 'suggested' })).filter(k => k.text.trim());
+      await saveEntry(env, L, e);
+      await syncCards(env, L, e);
+      return json(e);
+    }
+    return json({ error: 'unknown' }, 404);
+  } catch (x) {
+    return json({ error: x.message }, x.status || 500);
+  }
+}
+
+function serveBytes(req, body, type, cache, setCookie) {
+  const headers = new Headers({
+    'content-type': type, 'accept-ranges': 'bytes', 'x-content-type-options': 'nosniff',
+    'referrer-policy': 'same-origin', 'cache-control': cache, 'x-robots-tag': 'noindex',
+  });
+  if (setCookie) headers.set('set-cookie', setCookie);
+  const size = body.byteLength;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
+  if (m && (m[1] || m[2])) {
+    const start = m[1] ? +m[1] : Math.max(0, size - +m[2]);
+    const end = m[1] && m[2] ? Math.min(+m[2], size - 1) : size - 1;
+    if (start >= size || start > end) { headers.set('content-range', `bytes */${size}`); return new Response(null, { status: 416, headers }); }
+    headers.set('content-range', `bytes ${start}-${end}/${size}`);
+    headers.set('content-length', String(end - start + 1));
+    return new Response(req.method === 'HEAD' ? null : body.slice(start, end + 1), { status: 206, headers });
+  }
+  headers.set('content-length', String(size));
+  return new Response(req.method === 'HEAD' ? null : body, { status: 200, headers });
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -287,7 +503,8 @@ export default {
     const isProgress = path.startsWith('/library/_progress/');
     const isSettings = path === '/library/_settings';
     const isAI = path.startsWith('/library/_ai/');
-    if (!isInbox && !isProgress && !isSettings && !isAI && req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
+    const isJournal = path === '/library/_journal' || path.startsWith('/library/_journal/');
+    if (!isInbox && !isProgress && !isSettings && !isAI && !isJournal && req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
 
     // Private library: books are copyrighted, so library/* needs an access
     // key, either as ?key= (kept in the Home Screen link) or a cookie.
@@ -305,6 +522,7 @@ export default {
       if (isProgress) return progress(req, env, path, listener);
       if (isSettings) return settings(req, env, listener);
       if (isAI) return ai(req, env, path, listener, url);
+      if (isJournal) return journal(req, env, path, listener, url);
       // Internal files (keys, inbox, progress) are never served directly.
       if (path.startsWith('/library/_')) return new Response('Not found', { status: 404 });
     }
@@ -320,30 +538,8 @@ export default {
     if (!body) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } });
 
     const ext = path.split('.').pop();
-    const headers = new Headers({
-      'content-type': TYPES[ext] || 'application/octet-stream',
-      'accept-ranges': 'bytes',
-      'x-content-type-options': 'nosniff',
-      'referrer-policy': 'same-origin',
-      'cache-control': path.startsWith('/library/') ? (ext === 'mp3' ? 'private, max-age=86400' : 'no-cache, private')
-        : ext === 'mp3' || ext === 'png' ? 'public, max-age=86400' : 'no-cache',
-      'x-robots-tag': 'noindex',
-    });
-    if (setCookie) headers.set('set-cookie', setCookie);
-    const size = body.byteLength;
-    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
-    if (m && (m[1] || m[2])) {
-      let start = m[1] ? +m[1] : size - +m[2];
-      let end = m[1] && m[2] ? Math.min(+m[2], size - 1) : size - 1;
-      if (start >= size || start > end) {
-        headers.set('content-range', `bytes */${size}`);
-        return new Response(null, { status: 416, headers });
-      }
-      headers.set('content-range', `bytes ${start}-${end}/${size}`);
-      headers.set('content-length', String(end - start + 1));
-      return new Response(req.method === 'HEAD' ? null : body.slice(start, end + 1), { status: 206, headers });
-    }
-    headers.set('content-length', String(size));
-    return new Response(req.method === 'HEAD' ? null : body, { status: 200, headers });
+    const cache = path.startsWith('/library/') ? (ext === 'mp3' ? 'private, max-age=86400' : 'no-cache, private')
+      : ext === 'mp3' || ext === 'png' ? 'public, max-age=86400' : 'no-cache';
+    return serveBytes(req, body, TYPES[ext] || 'application/octet-stream', cache, setCookie);
   },
 };

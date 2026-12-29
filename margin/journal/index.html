@@ -1,41 +1,485 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Journal">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#171815">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Jabber Journal</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f0f0e" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Journal">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="/lab/cover.png">
 <style>
-  :root { --bg:#171815; --panel:#242520; --ink:#eae7df; --muted:#aaa99f; --line:#45473c; --accent:#dbc998; }
-  html, body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.55 -apple-system, "SF Pro Text", system-ui, sans-serif; }
-  main { max-width:560px; margin:0 auto; padding:calc(env(safe-area-inset-top) + 48px) 24px 48px; }
-  .kicker { color:var(--accent); text-transform:uppercase; letter-spacing:2px; font-size:11px; font-weight:700; }
-  h1 { font:500 40px/1.1 "New York", Georgia, serif; margin:10px 0 18px; }
-  p { color:var(--muted); }
-  ol { padding-left:20px; color:var(--ink); }
-  li { margin:8px 0; }
-  li span { color:var(--muted); }
-  .panel { background:var(--panel); border:1px solid var(--line); border-radius:17px; padding:18px 20px; margin:26px 0; }
-  a { color:var(--accent); }
+/* Same design tokens and components as Jabber (index.html). */
+:root {
+  --bg: #f6f4ef; --surface: #ffffff; --raised: #efece5; --ink: #171614; --soft: #6f6a62; --faint: #e3dfd6;
+  --accent: #a8542f; --accent-ink: #ffffff; --shadow: 0 18px 40px rgba(40, 30, 20, .18);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f0f0e; --surface: #1a1918; --raised: #232220; --ink: #f1eee7; --soft: #9a958b; --faint: #2d2b28;
+    --accent: #e08a5c; --accent-ink: #1a1009; --shadow: 0 18px 44px rgba(0, 0, 0, .55); }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
+body { font: 16px/1.45 var(--sans); }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
+svg { display: block; }
+svg:not([fill]) { fill: currentColor; }
+[hidden] { display: none !important; }
+@keyframes pulse { 50% { opacity: .25; } }
+
+.home { max-width: 640px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top)) 20px calc(60px + env(safe-area-inset-bottom)); }
+.brandrow { display: flex; justify-content: space-between; align-items: baseline; }
+.brand { font-size: 13px; font-weight: 600; letter-spacing: .02em; color: var(--soft); }
+.brandrow a { font-size: 13px; font-weight: 600; color: var(--soft); text-decoration: none; }
+.home h1 { font-size: 34px; line-height: 1.1; letter-spacing: -.02em; margin: 6px 0 22px; font-weight: 700; }
+.label { font-size: 13px; font-weight: 600; color: var(--soft); text-transform: uppercase; letter-spacing: .06em; margin: 30px 0 12px; }
+.empty { font: 18px/1.5 var(--serif); color: var(--soft); margin: 8px 0; }
+.foot { margin-top: 44px; font-size: 12px; color: var(--soft); }
+.foot a, .foot button { color: var(--soft); font-size: 12px; }
+
+/* talk card */
+.talk { background: var(--surface); border-radius: 16px; padding: 22px 18px 18px; box-shadow: 0 1px 0 var(--faint); text-align: center; }
+.talk .prompt { font: 19px/1.45 var(--serif); margin: 0 auto 18px; max-width: 26em; }
+.big { width: 70px; height: 70px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; margin: 0 auto; }
+.big svg { width: 30px; height: 30px; }
+.big:active { transform: scale(.96); }
+.big.rec { background: var(--accent); color: var(--accent-ink); }
+.talk .sub { font-size: 13px; color: var(--soft); margin-top: 10px; }
+.talk .sub button { color: var(--soft); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+
+/* entries */
+.rows { list-style: none; margin: 0; padding: 0; }
+.rows button { width: 100%; display: flex; gap: 12px; align-items: baseline; justify-content: space-between; padding: 13px 0; border-bottom: 1px solid var(--faint); text-align: left; font-size: 15px; line-height: 1.35; }
+.rows .x { flex: 1; min-width: 0; }
+.rows .x .t { font-weight: 600; }
+.rows .x small { display: block; color: var(--soft); font-size: 13px; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rows .x .mk { color: var(--accent); font-size: 12px; font-weight: 600; }
+.rows .d { color: var(--soft); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* entry view: same as Jabber's Reflect overlay */
+.reflect { position: fixed; inset: 0; background: var(--bg); z-index: 15; transform: translateY(100%); transition: transform .3s cubic-bezier(.2, .8, .2, 1); display: flex; flex-direction: column; }
+.reflect.open { transform: none; }
+.rwrap { flex: 1; overflow-y: auto; max-width: 640px; width: 100%; margin: 0 auto; padding: calc(8px + env(safe-area-inset-top)) 20px 16px; }
+.ptop { display: flex; align-items: center; justify-content: space-between; height: 48px; }
+.ptop .ic { width: 44px; height: 44px; display: grid; place-items: center; color: var(--soft); }
+.ptop .ic svg { width: 24px; height: 24px; }
+.ptop .where { font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.savenote { font-size: 13px; font-weight: 650; padding: 7px 12px; border-radius: 15px; border: 1px solid var(--faint); }
+.rfchap { font-size: 17px; font-weight: 650; text-align: center; margin-top: 4px; line-height: 1.3; min-height: 1.3em; }
+.thread { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
+.msg-ai, .msg-me { max-width: 88%; padding: 10px 13px; border-radius: 14px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
+.msg-ai { align-self: flex-start; background: var(--surface); font-family: var(--serif); font-size: 16px; }
+.msg-me { align-self: flex-end; background: var(--ink); color: var(--bg); }
+.msg-me .acts { display: flex; gap: 14px; margin-top: 6px; font-size: 12px; font-weight: 600; opacity: .7; }
+.msg-me .acts button { display: inline-flex; align-items: center; gap: 4px; }
+.msg-me .acts svg { width: 12px; height: 12px; }
+.msg-me textarea { width: 100%; min-height: 6em; font: 15px/1.5 var(--sans); color: var(--ink); background: var(--bg); border: 0; border-radius: 8px; padding: 8px; }
+.hint { color: var(--soft); font-size: 14px; text-align: center; margin: 18px 10px; line-height: 1.5; }
+.typing { align-self: flex-start; color: var(--soft); font-size: 13px; }
+.typing::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; margin-right: 7px; animation: pulse 1.4s ease-in-out infinite; vertical-align: 0; }
+.err { color: var(--accent); font-size: 14px; font-weight: 600; text-align: center; margin: 10px; }
+.err button { text-decoration: underline; font-weight: 600; }
+
+/* keepers */
+.notesec { margin-top: 22px; }
+.notesec h3 { font-size: 12px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--soft); margin: 0 0 8px; }
+.keeper { background: var(--surface); border-radius: 12px; padding: 12px 14px; margin: 8px 0; }
+.keeper .k { font: 16px/1.5 var(--serif); }
+.keeper .cue { font-size: 13px; color: var(--soft); margin-top: 6px; }
+.keeper .cue b { font-weight: 600; }
+.keeper .kacts { display: flex; gap: 6px; margin-top: 10px; }
+.keeper .kacts button { font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 16px; color: var(--soft); background: var(--raised); }
+.keeper .kacts button.keep { background: var(--ink); color: var(--bg); }
+.keeper.kept { box-shadow: inset 3px 0 0 var(--accent); }
+.keeper.kept .state { color: var(--accent); font-size: 12px; font-weight: 600; margin-top: 8px; }
+.keeper .state button { color: var(--soft); font-weight: 600; margin-left: 10px; }
+.keeper textarea { width: 100%; font: 15px/1.45 var(--sans); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--faint); background: var(--bg); color: var(--ink); margin-top: 6px; resize: vertical; }
+
+/* composer + recorder */
+.composer { display: flex; gap: 8px; align-items: flex-end; max-width: 640px; width: 100%; margin: 0 auto; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--faint); background: var(--bg); }
+.composer textarea { flex: 1; resize: none; max-height: 30svh; font: 16px/1.4 var(--sans); padding: 10px 12px; border-radius: 18px; border: 1px solid var(--faint); background: var(--surface); color: var(--ink); }
+.composer button { width: 40px; height: 40px; border-radius: 50%; background: var(--ink); color: var(--bg); font-size: 18px; font-weight: 700; flex: none; display: grid; place-items: center; }
+.composer button svg { width: 20px; height: 20px; }
+.recbar { display: flex; align-items: center; gap: 14px; max-width: 640px; width: 100%; margin: 0 auto; padding: 12px 20px calc(14px + env(safe-area-inset-bottom)); border-top: 1px solid var(--faint); background: var(--bg); }
+.recbar .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+.recbar .time { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; flex: 1; }
+.recbar .time small { display: block; font-size: 12px; font-weight: 400; color: var(--soft); }
+.recbar .stop { padding: 11px 20px; border-radius: 22px; background: var(--accent); color: var(--accent-ink); font-weight: 650; }
+.recbar .cancel { color: var(--soft); font-size: 13px; font-weight: 600; }
+
+.unlock { margin-top: 12vh; }
+.field { width: 100%; font: 16px/1.4 var(--sans); padding: 12px; border-radius: 10px; border: 1px solid var(--faint); background: var(--surface); color: var(--ink); min-height: 80px; }
+.primary { width: 100%; margin-top: 14px; padding: 14px; border-radius: 12px; background: var(--ink); color: var(--bg); font-weight: 600; }
 </style>
 </head>
 <body>
-<main>
-  <div class="kicker">Jabber</div>
+
+<main class="home" id="home">
+  <div class="brandrow"><div class="brand">Jabber</div><a id="libLink" href="/">Library</a></div>
   <h1>Journal</h1>
-  <p>Speak, keep the few things that matter, and say them back until they stay. Remembering slowly beats not remembering at all.</p>
-  <div class="panel">
-    <div class="kicker">Being built</div>
-    <ol>
-      <li>Speak <span>— talk, Claude listens, suggests keepers</span></li>
-      <li>Remember <span>— keepers come back; answer out loud</span></li>
-      <li>Slow <span>— “what stayed?” before the next chapter</span></li>
-    </ol>
-  </div>
-  <p><a href="https://jabber.edfornieles.com/">Back to the library</a></p>
+  <div id="body"></div>
+  <div class="foot" id="foot" hidden>Recordings and transcripts are private to you. Keepers you accept come back to you for recall.</div>
 </main>
+
+<section class="reflect" id="entry" aria-label="Journal entry">
+  <div class="rwrap" id="scroller">
+    <div class="ptop"><button class="ic" id="close" aria-label="Close"></button><span class="where" id="when"></span><button class="savenote" id="done">Done</button></div>
+    <div class="rfchap" id="etitle"></div>
+    <div class="thread" id="thread"></div>
+    <div id="status"></div>
+    <div class="notesec" id="keepers" hidden></div>
+    <div class="foot" style="text-align:center"><button id="del">Delete this entry</button></div>
+  </div>
+  <div class="composer" id="composer">
+    <button id="mic" aria-label="Talk"></button>
+    <textarea id="input" rows="1" placeholder="Talk, or write…"></textarea>
+    <button id="send" aria-label="Send" hidden>↑</button>
+  </div>
+  <div class="recbar" id="recbar" hidden>
+    <span class="dot"></span>
+    <span class="time"><span id="rtime">0:00</span><small id="rnote">Listening · screen stays on</small></span>
+    <button class="cancel" id="rcancel">Cancel</button>
+    <button class="stop" id="rstop">Done</button>
+  </div>
+</section>
+
+<audio id="player" playsinline preload="none"></audio>
+
+<script>
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const I = {
+  mic: '<svg viewBox="0 0 24 24"><rect x="8.5" y="3" width="7" height="12" rx="3.5"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M12 17.5V21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M7 4.6v14.8c0 .8.9 1.3 1.6.8l11-7.4c.6-.4.6-1.2 0-1.6l-11-7.4C7.9 3.3 7 3.8 7 4.6z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1.2"/><rect x="14" y="4.5" width="4" height="15" rx="1.2"/></svg>',
+};
+$('close').innerHTML = I.down;
+$('mic').innerHTML = I.mic;
+
+// ---------- key (same personal link as Jabber) ----------
+const params = new URLSearchParams(location.search);
+if (params.get('key')) { store.set('jabber-key', params.get('key')); history.replaceState(null, '', location.pathname); }
+const KEY = params.get('key') || store.get('jabber-key', '');
+const withKey = u => u + (u.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(KEY);
+const API = '/library/_journal';
+// On journal.edfornieles.com the library is on its own address; on Jabber it is "/".
+if (location.hostname.startsWith('journal.')) $('libLink').href = 'https://jabber.edfornieles.com/';
+
+async function api(path, opts = {}) {
+  const r = await fetch(withKey(API + path), { cache: 'no-store', ...opts });
+  if (r.status === 401) throw Object.assign(new Error('private'), { status: 401 });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.error || `Error ${r.status}`), { status: r.status });
+  return data;
+}
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const day = iso => {
+  const d = new Date(iso), now = new Date();
+  const diff = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+};
+const clock = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+const PROMPTS = [
+  'What stayed with you today?',
+  'What are you reading, and what do you make of it?',
+  'What’s on your mind?',
+  'What did you notice today that you’d like to keep?',
+  'What would you like to remember from this week?',
+];
+
+// ---------- home ----------
+let index = [];
+async function renderHome() {
+  const body = $('body');
+  if (!KEY) return unlock();
+  try { index = await api(''); }
+  catch (e) { if (e.status === 401) return unlock('That key isn’t valid. Paste your current personal link.'); body.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  $('foot').hidden = false;
+  const prompt = PROMPTS[new Date().getDate() % PROMPTS.length];
+  let html = `<div class="talk"><p class="prompt">${prompt}</p><button class="big" id="talk" aria-label="Talk">${I.mic}</button><div class="sub">Tap to talk · <button id="write">write instead</button></div></div>`;
+  html += '<div class="label">Entries</div>';
+  if (!index.length) html += '<p class="empty">Nothing yet. Your first entry will appear here.</p>';
+  else html += '<ul class="rows">' + index.map(x => `<li><button data-id="${x.id}"><span class="x"><span class="t">${esc(x.title || 'Untitled')}</span><small>${esc(x.preview)}</small>${x.kept ? `<span class="mk">${x.kept} kept</span>` : ''}</span><span class="d">${day(x.date)}</span></button></li>`).join('') + '</ul>';
+  body.innerHTML = html;
+  $('talk').onclick = () => { openEntry(null); startRecording(); };
+  $('write').onclick = () => { openEntry(null); setTimeout(() => $('input').focus(), 320); };
+  body.querySelectorAll('.rows button').forEach(b => b.onclick = () => openEntry(b.dataset.id));
+}
+
+function unlock(msg) {
+  $('body').innerHTML = `<div class="unlock"><p class="empty">${esc(msg || 'Paste your personal Jabber link to open your journal.')}</p><textarea class="field" id="keyIn" placeholder="https://jabber.edfornieles.com/?key=…" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea><button class="primary" id="keyGo">Open</button></div>`;
+  $('keyGo').onclick = () => {
+    const v = $('keyIn').value.trim();
+    const k = (v.match(/[?&#]key=([^&\s]+)/) || [, v])[1];
+    if (k) location.replace(location.pathname + '?key=' + encodeURIComponent(decodeURIComponent(k)));
+  };
+}
+
+// ---------- entry view ----------
+let entry = null;      // current entry object (null = new, not yet saved)
+let busy = '';         // status line while transcribing / thinking
+let lastErr = null;    // {message, retry}
+let editing = -1;      // index of a turn whose transcript is being fixed
+let editingKeeper = null;
+
+function openEntry(id) {
+  entry = null; busy = ''; lastErr = null; editing = -1; editingKeeper = null;
+  $('entry').classList.add('open');
+  document.body.style.overflow = 'hidden';
+  renderEntry();
+  if (id) {
+    busy = 'Opening…'; renderEntry();
+    api('/e/' + id).then(e => { entry = e; busy = ''; renderEntry(); }).catch(e => { busy = ''; lastErr = { message: e.message }; renderEntry(); });
+  }
+}
+function closeEntry() {
+  if (rec) cancelRecording();
+  $('player').pause();
+  $('entry').classList.remove('open');
+  document.body.style.overflow = '';
+  renderHome();
+}
+$('close').onclick = closeEntry;
+$('done').onclick = closeEntry;
+$('del').onclick = async () => {
+  if (!entry) return closeEntry();
+  if (!confirm('Delete this entry, its recordings and its keepers?')) return;
+  await api('/e/' + entry.id, { method: 'DELETE' }).catch(() => {});
+  closeEntry();
+};
+
+function renderEntry() {
+  const e = entry;
+  $('when').textContent = e ? `${day(e.date)} · ${clock(e.date)}` : day(new Date().toISOString());
+  $('etitle').textContent = e?.title || '';
+  $('del').parentElement.hidden = !e;
+  const turns = e?.turns || [];
+  let html = '';
+  if (!turns.length && !busy && !rec) html = '<p class="hint">Talk for as long as you like. When you’re done, Claude answers briefly and suggests what might be worth keeping.</p>';
+  turns.forEach((t, i) => {
+    if (t.role === 'claude') { html += `<div class="msg-ai">${esc(t.text)}</div>`; return; }
+    if (editing === i) {
+      html += `<div class="msg-me"><textarea id="fix">${esc(t.text)}</textarea><div class="acts"><button data-save="${i}">Save</button><button data-canceledit>Cancel</button></div></div>`;
+      return;
+    }
+    const audio = (t.audio || []).length;
+    html += `<div class="msg-me">${esc(t.text || (audio ? '(no words heard)' : ''))}<div class="acts">${audio ? `<button data-play="${i}">${playing === i ? I.pause : I.play}${playing === i ? 'Pause' : 'Listen'}</button>` : ''}<button data-edit="${i}">Fix text</button></div></div>`;
+  });
+  if (busy) html += `<div class="typing">${esc(busy)}</div>`;
+  $('thread').innerHTML = html;
+  $('status').innerHTML = lastErr ? `<p class="err">${esc(lastErr.message)}${lastErr.retry ? ' · <button id="retry">Try again</button>' : ''}</p>` : '';
+  if (lastErr?.retry) $('retry').onclick = () => { const r = lastErr.retry; lastErr = null; r(); };
+  if (e?.lastError && !lastErr) $('status').innerHTML = `<p class="err">${esc(e.lastError)}</p>`;
+
+  $('thread').querySelectorAll('[data-play]').forEach(b => b.onclick = () => togglePlay(+b.dataset.play));
+  $('thread').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { editing = +b.dataset.edit; renderEntry(); $('fix')?.focus(); });
+  $('thread').querySelectorAll('[data-canceledit]').forEach(b => b.onclick = () => { editing = -1; renderEntry(); });
+  $('thread').querySelectorAll('[data-save]').forEach(b => b.onclick = async () => {
+    const i = +b.dataset.save, text = $('fix').value;
+    editing = -1; entry.turns[i].text = text; renderEntry();
+    try { entry = await api('/e/' + entry.id + '/turn', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ i, text }) }); } catch (x) { lastErr = { message: x.message }; }
+    renderEntry();
+  });
+  renderKeepers();
+}
+
+function renderKeepers() {
+  const ks = (entry?.keepers || []).filter(k => k.status !== 'dropped');
+  const box = $('keepers');
+  box.hidden = !ks.length;
+  if (!ks.length) { box.innerHTML = ''; return; }
+  const sug = ks.some(k => k.status === 'suggested');
+  box.innerHTML = `<h3>${sug ? 'Worth keeping?' : 'Kept'}</h3>` + ks.map(k => {
+    if (editingKeeper === k.id) return `<div class="keeper"><textarea id="kText" rows="3">${esc(k.text)}</textarea><textarea id="kCue" rows="2" placeholder="Recall prompt">${esc(k.cue)}</textarea><div class="kacts"><button class="keep" data-ksave="${k.id}">Keep</button><button data-kcancel>Cancel</button></div></div>`;
+    if (k.status === 'kept') return `<div class="keeper kept"><div class="k">${esc(k.text)}</div><div class="cue"><b>You’ll be asked:</b> ${esc(k.cue)}</div><div class="state">✓ Kept<button data-kedit="${k.id}">Edit</button><button data-kundo="${k.id}">Remove</button></div></div>`;
+    return `<div class="keeper"><div class="k">${esc(k.text)}</div><div class="cue"><b>You’d be asked:</b> ${esc(k.cue)}</div><div class="kacts"><button class="keep" data-kkeep="${k.id}">Keep</button><button data-kedit="${k.id}">Edit</button><button data-kdrop="${k.id}">Not this</button></div></div>`;
+  }).join('');
+  const set = (id, patch) => { entry.keepers = entry.keepers.map(k => k.id === id ? { ...k, ...patch } : k); editingKeeper = null; renderKeepers(); saveKeepers(); };
+  box.querySelectorAll('[data-kkeep]').forEach(b => b.onclick = () => set(b.dataset.kkeep, { status: 'kept' }));
+  box.querySelectorAll('[data-kdrop]').forEach(b => b.onclick = () => set(b.dataset.kdrop, { status: 'dropped' }));
+  box.querySelectorAll('[data-kundo]').forEach(b => b.onclick = () => set(b.dataset.kundo, { status: 'dropped' }));
+  box.querySelectorAll('[data-kedit]').forEach(b => b.onclick = () => { editingKeeper = b.dataset.kedit; renderKeepers(); $('kText').focus(); });
+  box.querySelectorAll('[data-kcancel]').forEach(b => b.onclick = () => { editingKeeper = null; renderKeepers(); });
+  box.querySelectorAll('[data-ksave]').forEach(b => b.onclick = () => set(b.dataset.ksave, { status: 'kept', text: $('kText').value.trim(), cue: $('kCue').value.trim() }));
+}
+let keeperSave = Promise.resolve();
+function saveKeepers() {
+  const keepers = entry.keepers, id = entry.id;
+  keeperSave = keeperSave.then(() => api('/e/' + id + '/keepers', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keepers }) }))
+    .catch(x => { lastErr = { message: 'Couldn’t save keepers: ' + x.message, retry: saveKeepers }; renderEntry(); });
+}
+
+const scrollDown = () => { const s = $('scroller'); requestAnimationFrame(() => s.scrollTop = s.scrollHeight); };
+
+// ---------- listen back ----------
+let playing = -1, playQueue = [];
+const player = $('player');
+function togglePlay(i) {
+  if (playing === i) { player.pause(); playing = -1; renderEntry(); return; }
+  playQueue = entry.turns[i].audio.slice();
+  playing = i;
+  playNext();
+  renderEntry();
+}
+function playNext() {
+  const f = playQueue.shift();
+  if (!f) { playing = -1; renderEntry(); return; }
+  player.src = withKey(API + '/a/' + f);
+  player.play().catch(() => { playing = -1; renderEntry(); });
+}
+player.onended = playNext;
+
+// ---------- write ----------
+const input = $('input');
+input.oninput = () => {
+  input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, innerHeight * .3) + 'px';
+  $('send').hidden = !input.value.trim(); $('mic').hidden = !!input.value.trim();
+};
+$('send').onclick = async () => {
+  const text = input.value.trim();
+  if (!text || busy) return;
+  input.value = ''; input.oninput();
+  const id = entry?.id || 'new';
+  if (!entry) entry = { id: 'new', date: new Date().toISOString(), turns: [], keepers: [] };
+  entry.turns.push({ role: 'me', text, audio: [] });
+  busy = 'Saving…'; renderEntry(); scrollDown();
+  try {
+    entry = await api('/e/' + id + '/text', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+    await reply();
+  } catch (x) { busy = ''; lastErr = { message: x.message }; renderEntry(); }
+};
+
+// ---------- talk (record) ----------
+// Long recordings are cut into ~5-minute pieces and uploaded as they finish,
+// so nothing is lost if the phone gives up, and each piece fits KV and Whisper.
+const PIECE_MS = 5 * 60 * 1000;
+let rec = null; // {stream, recorder, started, piece, timer, cancelled, wakeLock, first}
+let uploads = Promise.resolve(), pendingPieces = 0;
+$('mic').onclick = () => startRecording();
+$('rstop').onclick = () => stopRecording();
+$('rcancel').onclick = () => { if (confirm('Discard this recording?')) cancelRecording(); };
+
+function pickType() {
+  for (const t of ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus']) if (window.MediaRecorder?.isTypeSupported?.(t)) return t;
+  return '';
+}
+
+async function startRecording() {
+  if (rec || busy) return;
+  player.pause();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch (x) { lastErr = { message: 'Jabber needs the microphone. Allow it in Settings › Safari › Microphone (or for the Home Screen app), then try again.' }; renderEntry(); return; }
+  rec = { stream, started: Date.now(), cancelled: false, first: true, type: pickType() };
+  try { rec.wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+  newPiece();
+  rec.timer = setInterval(() => {
+    const s = (Date.now() - rec.started) / 1000;
+    $('rtime').textContent = mmss(s);
+    $('rnote').textContent = pendingPieces ? 'Listening · saving so far…' : 'Listening · screen stays on';
+  }, 500);
+  $('rtime').textContent = '0:00';
+  $('composer').hidden = true; $('recbar').hidden = false;
+  lastErr = null; renderEntry();
+}
+
+function newPiece() {
+  const r = rec;
+  const recorder = new MediaRecorder(r.stream, { ...(r.type ? { mimeType: r.type } : {}), audioBitsPerSecond: 32000 });
+  const chunks = [];
+  recorder.ondataavailable = ev => ev.data.size && chunks.push(ev.data);
+  recorder.onstop = () => {
+    if (r.cancelled) return;
+    const blob = new Blob(chunks, { type: (recorder.mimeType || r.type || 'audio/mp4').split(';')[0] });
+    const cont = !r.first; r.first = false;
+    queueUpload(blob, cont);
+    if (!r.finishing) newPiece();
+    else { r.stream.getTracks().forEach(t => t.stop()); r.onFinal?.(); }
+  };
+  recorder.start(1000);
+  r.recorder = recorder;
+  clearTimeout(r.pieceTimer);
+  r.pieceTimer = setTimeout(() => { if (rec === r && recorder.state === 'recording') recorder.stop(); }, PIECE_MS);
+}
+
+function endStream() {
+  clearInterval(rec.timer); clearTimeout(rec.pieceTimer);
+  rec.wakeLock?.release?.().catch(() => {});
+  $('recbar').hidden = true; $('composer').hidden = false;
+}
+
+function stopRecording() {
+  if (!rec) return;
+  const r = rec;
+  r.finishing = true;
+  // The last piece's onstop queues its upload; wait for that, then all uploads.
+  const flushed = new Promise(ok => { r.onFinal = ok; setTimeout(ok, 4000); });
+  if (r.recorder.state === 'recording') r.recorder.stop(); else r.onFinal();
+  endStream();
+  rec = null;
+  busy = 'Transcribing…'; renderEntry(); scrollDown();
+  flushed.then(() => uploads).then(() => {
+    if (lastErr) { busy = ''; renderEntry(); return; }
+    reply();
+  });
+}
+
+function cancelRecording() {
+  if (!rec) return;
+  rec.cancelled = true; rec.finishing = true;
+  try { rec.recorder.stop(); } catch {}
+  rec.stream.getTracks().forEach(t => t.stop());
+  endStream();
+  rec = null; renderEntry();
+}
+
+function queueUpload(blob, cont) {
+  pendingPieces++;
+  uploads = uploads.then(() => uploadPiece(blob, cont)).finally(() => pendingPieces--);
+}
+async function uploadPiece(blob, cont, tries = 0) {
+  if (blob.size < 1500) return; // nothing said
+  const id = entry?.id && entry.id !== 'new' ? entry.id : 'new';
+  try {
+    const r = await fetch(withKey(`${API}/e/${id}/audio${cont && id !== 'new' ? '?cont=1' : ''}`), { method: 'POST', headers: { 'content-type': blob.type }, body: blob });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || `Upload failed (${r.status})`);
+    entry = data;
+    if (!rec) renderEntry();
+  } catch (x) {
+    if (tries < 3) { await new Promise(ok => setTimeout(ok, 1500 * (tries + 1))); return uploadPiece(blob, cont, tries + 1); }
+    lastErr = { message: 'Couldn’t save the recording (' + x.message + ').', retry: () => { queueUpload(blob, cont); busy = 'Transcribing…'; renderEntry(); uploads.then(() => !lastErr && reply()); } };
+    renderEntry();
+  }
+}
+
+async function reply() {
+  if (!entry || entry.id === 'new') { busy = ''; renderEntry(); return; }
+  busy = 'Claude is listening…'; renderEntry(); scrollDown();
+  try { entry = await api('/e/' + entry.id + '/reply', { method: 'POST' }); }
+  catch (x) { lastErr = { message: x.status === 412 ? 'Add your Anthropic key in Jabber › Settings first.' : x.message, retry: reply }; }
+  busy = ''; renderEntry(); scrollDown();
+}
+
+addEventListener('beforeunload', ev => { if (rec || pendingPieces) { ev.preventDefault(); ev.returnValue = ''; } });
+
+renderHome();
+</script>
 </body>
 </html>

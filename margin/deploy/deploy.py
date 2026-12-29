@@ -58,7 +58,7 @@ def main():
         print("uploaded", key, f.stat().st_size)
 
     meta = {"main_module": "worker.js", "compatibility_date": "2026-11-01",
-            "bindings": [{"type": "kv_namespace", "name": "FILES", "namespace_id": ns}],
+            "bindings": [{"type": "kv_namespace", "name": "FILES", "namespace_id": ns}, {"type": "ai", "name": "AI"}],
             "keep_bindings": ["secret_text"]}  # keep ACCESS_KEY set via the secrets API
     boundary = "----jabberdeploy"
     body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n{json.dumps(meta)}\r\n"

@@ -92,7 +92,7 @@ and the journal feed one memory.
   the listening link can't read the journal.
 
 ## Build order
-1. **Journal**: record → transcribe → Claude reply → keepers → dated entries. About a day
+1. **Journal** (built): record → transcribe → Claude reply → keepers → dated entries. About a day
    of work.
 2. **Cues and review**: the spacing schedule, spoken recall, gentle grading, and the
    5-minute morning session.

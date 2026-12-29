@@ -38,6 +38,8 @@ svg:not([fill]) { fill: currentColor; }
 /* ---------- library ---------- */
 .home { max-width: 640px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top)) 20px calc(110px + env(safe-area-inset-bottom)); }
 .brand { font-size: 13px; font-weight: 600; letter-spacing: .02em; color: var(--soft); }
+.brandrow { display: flex; justify-content: space-between; align-items: baseline; }
+.brandrow a { font-size: 13px; font-weight: 600; color: var(--soft); text-decoration: none; }
 .home h1 { font-size: 34px; line-height: 1.1; letter-spacing: -.02em; margin: 6px 0 22px; font-weight: 700; }
 .head { display: flex; align-items: center; justify-content: space-between; }
 .add { width: 40px; height: 40px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; margin-bottom: 16px; }
@@ -212,7 +214,7 @@ pre { font: 11px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word
 <body>
 
 <main class="home" id="home">
-  <div class="brand">Jabber</div>
+  <div class="brandrow"><div class="brand">Jabber</div><a href="/journal/">Journal</a></div>
   <div class="head"><h1>Library</h1><button class="add" id="addBtn" aria-label="Add a link or PDF" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
   <div id="inboxBox"></div>
   <div id="libbody"></div>
