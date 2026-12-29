@@ -9,11 +9,12 @@
 <meta name="theme-color" content="#0f0f0e" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Journal">
+<meta name="apple-mobile-web-app-title" content="Jabber">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" href="/lab/cover.png">
 <style>
-/* Same design tokens and components as Jabber (index.html). */
+/* Same design tokens and components as Jabber (index.html). This page normally
+   runs inside Jabber as its Journal tab (an iframe), so the book keeps playing. */
 :root {
   --bg: #f6f4ef; --surface: #ffffff; --raised: #efece5; --ink: #171614; --soft: #6f6a62; --faint: #e3dfd6;
   --accent: #a8542f; --accent-ink: #ffffff; --shadow: 0 18px 40px rgba(40, 30, 20, .18);
@@ -35,35 +36,59 @@ svg:not([fill]) { fill: currentColor; }
 @keyframes pulse { 50% { opacity: .25; } }
 
 .home { max-width: 640px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top)) 20px calc(60px + env(safe-area-inset-bottom)); }
-.brandrow { display: flex; justify-content: space-between; align-items: baseline; }
 .brand { font-size: 13px; font-weight: 600; letter-spacing: .02em; color: var(--soft); }
-.brandrow a { font-size: 13px; font-weight: 600; color: var(--soft); text-decoration: none; }
-.home h1 { font-size: 34px; line-height: 1.1; letter-spacing: -.02em; margin: 6px 0 22px; font-weight: 700; }
+/* Library | Journal: the two big headings are the tabs (same as in Jabber) */
+.tabs { display: flex; gap: 18px; align-items: baseline; margin: 6px 0 22px; }
+.tabs a, .tabs button { font-size: 34px; line-height: 1.1; letter-spacing: -.02em; font-weight: 700; color: var(--faint); text-decoration: none; }
+.tabs .on { color: var(--ink); }
 .label { font-size: 13px; font-weight: 600; color: var(--soft); text-transform: uppercase; letter-spacing: .06em; margin: 30px 0 12px; }
+.sorthead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.sorts { display: flex; gap: 4px; text-transform: none; letter-spacing: 0; }
+.sorts button { font-size: 12px; font-weight: 600; color: var(--soft); padding: 4px 9px; border-radius: 12px; }
+.sorts button.on { background: var(--raised); color: var(--ink); }
 .empty { font: 18px/1.5 var(--serif); color: var(--soft); margin: 8px 0; }
 .foot { margin-top: 44px; font-size: 12px; color: var(--soft); }
 .foot a, .foot button { color: var(--soft); font-size: 12px; }
 
-/* talk card */
+/* now playing in Jabber */
+.np { display: flex; align-items: center; gap: 12px; background: var(--surface); border-radius: 14px; padding: 8px 10px; margin-bottom: 14px; box-shadow: 0 1px 0 var(--faint); }
+.np .meta { flex: 1; min-width: 0; text-align: left; }
+.np .t { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np .c { font-size: 12px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np .ic { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; flex: none; }
+.np .ic svg { width: 22px; height: 22px; }
+.np .note { font-size: 13px; font-weight: 650; padding: 7px 12px; border-radius: 15px; background: var(--ink); color: var(--bg); flex: none; }
+
+/* talk card + tiles */
 .talk { background: var(--surface); border-radius: 16px; padding: 22px 18px 18px; box-shadow: 0 1px 0 var(--faint); text-align: center; }
 .talk .prompt { font: 19px/1.45 var(--serif); margin: 0 auto 18px; max-width: 26em; }
 .big { width: 70px; height: 70px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; margin: 0 auto; }
 .big svg { width: 30px; height: 30px; }
 .big:active { transform: scale(.96); }
-.big.rec { background: var(--accent); color: var(--accent-ink); }
 .talk .sub { font-size: 13px; color: var(--soft); margin-top: 10px; }
 .talk .sub button { color: var(--soft); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.tile { background: var(--surface); border-radius: 16px; padding: 14px; text-align: left; box-shadow: 0 1px 0 var(--faint); display: flex; flex-direction: column; gap: 4px; min-height: 104px; }
+.tile .ti { width: 34px; height: 34px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; margin-bottom: 6px; }
+.tile .ti svg { width: 17px; height: 17px; }
+.tile b { font-size: 15px; }
+.tile span { font-size: 13px; color: var(--soft); line-height: 1.35; }
+.tile .due { color: var(--accent); font-weight: 600; }
 
 /* entries */
 .rows { list-style: none; margin: 0; padding: 0; }
 .rows button { width: 100%; display: flex; gap: 12px; align-items: baseline; justify-content: space-between; padding: 13px 0; border-bottom: 1px solid var(--faint); text-align: left; font-size: 15px; line-height: 1.35; }
 .rows .x { flex: 1; min-width: 0; }
 .rows .x .t { font-weight: 600; }
-.rows .x small { display: block; color: var(--soft); font-size: 13px; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rows .x small { display: -webkit-box; color: var(--soft); font-size: 13px; margin-top: 2px; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .rows .x .mk { color: var(--accent); font-size: 12px; font-weight: 600; }
 .rows .d { color: var(--soft); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.srchead { display: flex; justify-content: space-between; align-items: baseline; margin: 22px 0 2px; }
+.srchead b { font: 600 17px/1.3 var(--serif); }
+.srchead small { color: var(--soft); font-size: 12px; }
+.srchead button { font-size: 12px; font-weight: 650; color: var(--accent); }
 
-/* entry view: same as Jabber's Reflect overlay */
+/* overlays: same as Jabber's Reflect */
 .reflect { position: fixed; inset: 0; background: var(--bg); z-index: 15; transform: translateY(100%); transition: transform .3s cubic-bezier(.2, .8, .2, 1); display: flex; flex-direction: column; }
 .reflect.open { transform: none; }
 .rwrap { flex: 1; overflow-y: auto; max-width: 640px; width: 100%; margin: 0 auto; padding: calc(8px + env(safe-area-inset-top)) 20px 16px; }
@@ -73,6 +98,8 @@ svg:not([fill]) { fill: currentColor; }
 .ptop .where { font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .savenote { font-size: 13px; font-weight: 650; padding: 7px 12px; border-radius: 15px; border: 1px solid var(--faint); }
 .rfchap { font-size: 17px; font-weight: 650; text-align: center; margin-top: 4px; line-height: 1.3; min-height: 1.3em; }
+.srcline { text-align: center; font-size: 13px; color: var(--soft); margin-top: 4px; }
+.srcline button { color: var(--accent); font-weight: 600; }
 .thread { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
 .msg-ai, .msg-me { max-width: 88%; padding: 10px 13px; border-radius: 14px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
 .msg-ai { align-self: flex-start; background: var(--surface); font-family: var(--serif); font-size: 16px; }
@@ -80,27 +107,40 @@ svg:not([fill]) { fill: currentColor; }
 .msg-me .acts { display: flex; gap: 14px; margin-top: 6px; font-size: 12px; font-weight: 600; opacity: .7; }
 .msg-me .acts button { display: inline-flex; align-items: center; gap: 4px; }
 .msg-me .acts svg { width: 12px; height: 12px; }
-.msg-me textarea { width: 100%; min-height: 6em; font: 15px/1.5 var(--sans); color: var(--ink); background: var(--bg); border: 0; border-radius: 8px; padding: 8px; }
+.msg-me textarea { width: 100%; min-height: 8em; font: 15px/1.5 var(--sans); color: var(--ink); background: var(--bg); border: 0; border-radius: 8px; padding: 8px; }
 .hint { color: var(--soft); font-size: 14px; text-align: center; margin: 18px 10px; line-height: 1.5; }
 .typing { align-self: flex-start; color: var(--soft); font-size: 13px; }
-.typing::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; margin-right: 7px; animation: pulse 1.4s ease-in-out infinite; vertical-align: 0; }
+.typing::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; margin-right: 7px; animation: pulse 1.4s ease-in-out infinite; }
 .err { color: var(--accent); font-size: 14px; font-weight: 600; text-align: center; margin: 10px; }
 .err button { text-decoration: underline; font-weight: 600; }
 
-/* keepers */
+/* keepers + parts */
 .notesec { margin-top: 22px; }
-.notesec h3 { font-size: 12px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--soft); margin: 0 0 8px; }
+.notesec h3 { font-size: 12px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--soft); margin: 0 0 8px; display: flex; justify-content: space-between; align-items: baseline; }
+.notesec h3 button { font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--accent); font-weight: 650; }
 .keeper { background: var(--surface); border-radius: 12px; padding: 12px 14px; margin: 8px 0; }
 .keeper .k { font: 16px/1.5 var(--serif); }
 .keeper .cue { font-size: 13px; color: var(--soft); margin-top: 6px; }
 .keeper .cue b { font-weight: 600; }
-.keeper .kacts { display: flex; gap: 6px; margin-top: 10px; }
-.keeper .kacts button { font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 16px; color: var(--soft); background: var(--raised); }
-.keeper .kacts button.keep { background: var(--ink); color: var(--bg); }
+.kacts { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.kacts button { font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 16px; color: var(--soft); background: var(--raised); }
+.kacts button.keep { background: var(--ink); color: var(--bg); }
 .keeper.kept { box-shadow: inset 3px 0 0 var(--accent); }
-.keeper.kept .state { color: var(--accent); font-size: 12px; font-weight: 600; margin-top: 8px; }
+.keeper .state { color: var(--accent); font-size: 12px; font-weight: 600; margin-top: 8px; }
 .keeper .state button { color: var(--soft); font-weight: 600; margin-left: 10px; }
-.keeper textarea { width: 100%; font: 15px/1.45 var(--sans); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--faint); background: var(--bg); color: var(--ink); margin-top: 6px; resize: vertical; }
+.keeper textarea, .sheet textarea, .sheet input[type=text] { width: 100%; font: 15px/1.45 var(--sans); padding: 9px 11px; border-radius: 9px; border: 1px solid var(--faint); background: var(--bg); color: var(--ink); margin-top: 6px; resize: vertical; }
+.route { font: 15px/1.5 var(--serif); color: var(--soft); margin: 0 0 8px; }
+.part { background: var(--surface); border-radius: 12px; padding: 12px 14px; margin: 8px 0; display: grid; grid-template-columns: 26px 1fr; gap: 0 8px; }
+.part .n { font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; padding-top: 2px; }
+.part .pt { font-weight: 650; font-size: 15px; }
+.part .img { font: italic 15px/1.45 var(--serif); color: var(--soft); margin-top: 2px; }
+.part ul { margin: 6px 0 0; padding-left: 16px; font-size: 14px; line-height: 1.5; }
+.part .mine { margin-top: 6px; font-size: 14px; line-height: 1.5; }
+.part .mine b { color: var(--accent); font-size: 12px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; margin-right: 4px; }
+.part .cue { font-size: 13px; color: var(--soft); margin-top: 6px; }
+.part .x { grid-column: 2; }
+.part .drop { font-size: 12px; color: var(--soft); font-weight: 600; margin-top: 6px; }
+.parts.kept .part { box-shadow: inset 3px 0 0 var(--accent); }
 
 /* composer + recorder */
 .composer { display: flex; gap: 8px; align-items: flex-end; max-width: 640px; width: 100%; margin: 0 auto; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--faint); background: var(--bg); }
@@ -114,26 +154,63 @@ svg:not([fill]) { fill: currentColor; }
 .recbar .stop { padding: 11px 20px; border-radius: 22px; background: var(--accent); color: var(--accent-ink); font-weight: 650; }
 .recbar .cancel { color: var(--soft); font-size: 13px; font-weight: 600; }
 
+/* voice: talk it over / test me */
+.vwrap { flex: 1; display: flex; flex-direction: column; max-width: 560px; width: 100%; margin: 0 auto; padding: calc(8px + env(safe-area-inset-top)) 24px calc(20px + env(safe-area-inset-bottom)); }
+.vmodes { display: flex; gap: 6px; justify-content: center; margin: 6px 0 0; }
+.vmodes button { font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: 16px; color: var(--soft); background: var(--raised); }
+.vmodes button.on { background: var(--ink); color: var(--bg); }
+.vmid { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; min-height: 0; }
+.orb { width: 132px; height: 132px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; transition: transform .12s, background .2s; position: relative; }
+.orb svg { width: 40px; height: 40px; }
+.orb.listening { background: var(--accent); color: var(--accent-ink); }
+.orb.thinking { background: var(--raised); color: var(--soft); animation: pulse 1.4s ease-in-out infinite; }
+.orb.speaking::after { content: ""; position: absolute; inset: -10px; border-radius: 50%; border: 2px solid var(--ink); opacity: .35; animation: pulse 1.2s ease-in-out infinite; }
+.vstate { font-size: 14px; color: var(--soft); font-weight: 600; text-align: center; min-height: 1.4em; }
+.vlast { width: 100%; max-height: 34svh; overflow-y: auto; text-align: center; }
+.vlast .me { font-size: 14px; color: var(--soft); line-height: 1.5; margin-bottom: 10px; }
+.vlast .ai { font: 18px/1.5 var(--serif); }
+.vprog { text-align: center; font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.vbot { display: flex; justify-content: center; gap: 10px; margin-top: 12px; }
+.vbot button { font-size: 14px; font-weight: 650; padding: 10px 18px; border-radius: 20px; border: 1px solid var(--faint); }
+
+/* sheets (same as Jabber) */
+.scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: 20; opacity: 0; pointer-events: none; transition: opacity .2s; }
+.scrim.open { opacity: 1; pointer-events: auto; }
+.sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 640px; margin: 0 auto; max-height: 86svh; overflow-y: auto; background: var(--surface); border-radius: 18px 18px 0 0; z-index: 21; padding: 10px 20px calc(24px + env(safe-area-inset-bottom)); transform: translateY(105%); transition: transform .28s cubic-bezier(.2, .8, .2, 1); }
+.sheet.open { transform: none; }
+.sheet .grab { width: 38px; height: 5px; border-radius: 3px; background: var(--faint); margin: 0 auto 12px; }
+.sheet h2 { font-size: 17px; margin: 0 0 6px; }
+.sheet .sub { font-size: 13px; color: var(--soft); margin-bottom: 8px; }
+.sheet .rows button { font-size: 15px; }
+.filebtn { display: block; width: 100%; margin-top: 10px; padding: 13px; border-radius: 12px; border: 1px dashed var(--soft); text-align: center; font-weight: 600; cursor: pointer; font-size: 14px; }
+.filebtn input { display: none; }
+.check { display: flex; gap: 8px; align-items: center; font-size: 14px; margin-top: 12px; }
+.primary { width: 100%; margin-top: 14px; padding: 14px; border-radius: 12px; background: var(--ink); color: var(--bg); font-weight: 600; }
+.msg { font-size: 13px; color: var(--soft); margin-top: 10px; min-height: 18px; }
+
 .unlock { margin-top: 12vh; }
 .field { width: 100%; font: 16px/1.4 var(--sans); padding: 12px; border-radius: 10px; border: 1px solid var(--faint); background: var(--surface); color: var(--ink); min-height: 80px; }
-.primary { width: 100%; margin-top: 14px; padding: 14px; border-radius: 12px; background: var(--ink); color: var(--bg); font-weight: 600; }
 </style>
 </head>
 <body>
 
 <main class="home" id="home">
-  <div class="brandrow"><div class="brand">Jabber</div><a id="libLink" href="/">Library</a></div>
-  <h1>Journal</h1>
+  <div class="brand">Jabber</div>
+  <nav class="tabs"><a id="libTab" href="/">Library</a><button class="on">Journal</button></nav>
+  <div id="np"></div>
   <div id="body"></div>
-  <div class="foot" id="foot" hidden>Recordings and transcripts are private to you. Keepers you accept come back to you for recall.</div>
+  <div class="foot" id="foot" hidden>Recordings, notes and transcripts are private to you. What you keep comes back to you for recall.</div>
 </main>
 
-<section class="reflect" id="entry" aria-label="Journal entry">
+<!-- an entry: journal or notes -->
+<section class="reflect" id="entry" aria-label="Entry">
   <div class="rwrap" id="scroller">
     <div class="ptop"><button class="ic" id="close" aria-label="Close"></button><span class="where" id="when"></span><button class="savenote" id="done">Done</button></div>
     <div class="rfchap" id="etitle"></div>
+    <div class="srcline" id="srcline"></div>
     <div class="thread" id="thread"></div>
     <div id="status"></div>
+    <div class="notesec" id="partsBox" hidden></div>
     <div class="notesec" id="keepers" hidden></div>
     <div class="foot" style="text-align:center"><button id="del">Delete this entry</button></div>
   </div>
@@ -150,7 +227,27 @@ svg:not([fill]) { fill: currentColor; }
   </div>
 </section>
 
+<!-- voice: talk it over / test me -->
+<section class="reflect" id="voice" aria-label="Talk">
+  <div class="vwrap">
+    <div class="ptop"><button class="ic" id="vclose" aria-label="Close"></button><span class="where" id="vwhere">Talk</span><span style="width:44px"></span></div>
+    <div class="vmodes"><button data-vmode="talk">Talk it over</button><button data-vmode="test">Test me</button></div>
+    <div class="srcline" id="vsrc"></div>
+    <div class="vmid">
+      <button class="orb" id="orb" aria-label="Talk"></button>
+      <div class="vstate" id="vstate">Tap to start</div>
+      <div class="vprog" id="vprog"></div>
+      <div class="vlast" id="vlast"></div>
+    </div>
+    <div class="vbot"><button id="vend">End</button></div>
+  </div>
+</section>
+
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div id="sheetBody"></div></div>
+
 <audio id="player" playsinline preload="none"></audio>
+<audio id="voiceOut" playsinline></audio>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -163,9 +260,33 @@ const I = {
   down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>',
   play: '<svg viewBox="0 0 24 24"><path d="M7 4.6v14.8c0 .8.9 1.3 1.6.8l11-7.4c.6-.4.6-1.2 0-1.6l-11-7.4C7.9 3.3 7 3.8 7 4.6z"/></svg>',
   pause: '<svg viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1.2"/><rect x="14" y="4.5" width="4" height="15" rx="1.2"/></svg>',
+  pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+  wave: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 10v4M9 7v10M13 4v16M17 8v8M21 11v2"/></svg>',
 };
-$('close').innerHTML = I.down;
+$('close').innerHTML = I.down; $('vclose').innerHTML = I.down;
 $('mic').innerHTML = I.mic;
+
+// ---------- inside Jabber or on its own ----------
+const EMBED = window.parent !== window;
+const toJabber = msg => EMBED && parent.postMessage({ jabber: true, ...msg }, location.origin);
+$('libTab').onclick = ev => { if (EMBED) { ev.preventDefault(); toJabber({ type: 'tab', tab: 'library' }); } };
+let nowPlaying = null; // {book, title, chap, chapTitle, playing}
+addEventListener('message', ev => {
+  if (ev.origin !== location.origin || !ev.data?.jabber) return;
+  const d = ev.data;
+  if (d.type === 'nowplaying') { nowPlaying = d.state; renderNP(); }
+  if (d.type === 'note') startNotes({ source: d.source, part: d.part });
+  if (d.type === 'shown') { if (!$('entry').classList.contains('open') && !$('voice').classList.contains('open')) renderHome(); }
+});
+function renderNP() {
+  const n = nowPlaying, box = $('np');
+  if (!n || !n.book) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="np"><button class="ic" id="npPlay" aria-label="${n.playing ? 'Pause' : 'Play'}">${n.playing ? I.pause : I.play}</button><div class="meta"><div class="t">${esc(n.title)}</div><div class="c">${esc(n.chapTitle || '')}</div></div><button class="note" id="npNote">Notes</button></div>`;
+  $('npPlay').onclick = () => toJabber({ type: 'toggle' });
+  $('npNote').onclick = () => startNotes({ source: 'book:' + n.book, part: n.chapTitle });
+}
+const pauseBook = () => toJabber({ type: 'pause' });
 
 // ---------- key (same personal link as Jabber) ----------
 const params = new URLSearchParams(location.search);
@@ -173,8 +294,6 @@ if (params.get('key')) { store.set('jabber-key', params.get('key')); history.rep
 const KEY = params.get('key') || store.get('jabber-key', '');
 const withKey = u => u + (u.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(KEY);
 const API = '/library/_journal';
-// On journal.edfornieles.com the library is on its own address; on Jabber it is "/".
-if (location.hostname.startsWith('journal.')) $('libLink').href = 'https://jabber.edfornieles.com/';
 
 async function api(path, opts = {}) {
   const r = await fetch(withKey(API + path), { cache: 'no-store', ...opts });
@@ -183,6 +302,8 @@ async function api(path, opts = {}) {
   if (!r.ok) throw Object.assign(new Error(data.error || `Error ${r.status}`), { status: r.status });
   return data;
 }
+const post = (path, body) => api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+const put = (path, body) => api(path, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const day = iso => {
@@ -194,6 +315,7 @@ const day = iso => {
 };
 const clock = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const srcName = s => s ? s.title + (s.part ? ' — ' + s.part : '') : '';
 
 const PROMPTS = [
   'What stayed with you today?',
@@ -203,23 +325,53 @@ const PROMPTS = [
   'What would you like to remember from this week?',
 ];
 
+// ---------- sheet ----------
+function openSheet(html) { $('sheetBody').innerHTML = html; $('sheet').classList.add('open'); $('scrim').classList.add('open'); }
+function closeSheet() { $('sheet').classList.remove('open'); $('scrim').classList.remove('open'); }
+$('scrim').onclick = closeSheet;
+
 // ---------- home ----------
-let index = [];
+let index = [], cards = [], sources = null;
+let view = store.get('journal-view', 'journal'); // 'journal' | 'notes'
+const dueCards = () => cards.filter(c => c.due <= Date.now());
+
 async function renderHome() {
   const body = $('body');
   if (!KEY) return unlock();
-  try { index = await api(''); }
+  try { [index, cards] = await Promise.all([api(''), api('/cards')]); }
   catch (e) { if (e.status === 401) return unlock('That key isn’t valid. Paste your current personal link.'); body.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
   $('foot').hidden = false;
+  const due = dueCards().length;
   const prompt = PROMPTS[new Date().getDate() % PROMPTS.length];
-  let html = `<div class="talk"><p class="prompt">${prompt}</p><button class="big" id="talk" aria-label="Talk">${I.mic}</button><div class="sub">Tap to talk · <button id="write">write instead</button></div></div>`;
-  html += '<div class="label">Entries</div>';
-  if (!index.length) html += '<p class="empty">Nothing yet. Your first entry will appear here.</p>';
-  else html += '<ul class="rows">' + index.map(x => `<li><button data-id="${x.id}"><span class="x"><span class="t">${esc(x.title || 'Untitled')}</span><small>${esc(x.preview)}</small>${x.kept ? `<span class="mk">${x.kept} kept</span>` : ''}</span><span class="d">${day(x.date)}</span></button></li>`).join('') + '</ul>';
+  let html = `<div class="talk"><p class="prompt">${prompt}</p><button class="big" id="talk" aria-label="Talk">${I.mic}</button><div class="sub">Journal entry · tap to talk · <button id="write">write</button></div></div>
+  <div class="tiles">
+    <button class="tile" id="notesTile"><span class="ti">${I.pen}</span><b>Take notes</b><span>On a book, essay or text. Upload the text if you have it.</span></button>
+    <button class="tile" id="voiceTile"><span class="ti">${I.wave}</span><b>Talk it over</b><span>${due ? `<span class="due">${due} to recall</span> · ` : ''}Discuss, or be tested out loud.</span></button>
+  </div>`;
+  html += `<div class="sorthead label"><span>${view === 'notes' ? 'Notes' : 'Entries'}</span><span class="sorts"><button data-view="journal" class="${view === 'journal' ? 'on' : ''}">Journal</button><button data-view="notes" class="${view === 'notes' ? 'on' : ''}">Notes</button></span></div>`;
+  const row = x => `<li><button data-id="${x.id}"><span class="x"><span class="t">${esc(x.title || 'Untitled')}</span><small>${esc(x.preview)}</small>${x.parts ? `<span class="mk">${x.parts} parts${x.partsKept ? ' · kept' : ' · not kept yet'}</span>` : x.kept ? `<span class="mk">${x.kept} kept</span>` : ''}</span><span class="d">${day(x.date)}</span></button></li>`;
+  if (view === 'journal') {
+    const js = index.filter(x => (x.kind || 'journal') !== 'notes' && !(x.kind === 'talk' && x.source));
+    html += js.length ? '<ul class="rows">' + js.map(row).join('') + '</ul>' : '<p class="empty">Nothing yet. Your first entry will appear here.</p>';
+  } else {
+    const ns = index.filter(x => x.kind === 'notes' || (x.kind === 'talk' && x.source));
+    if (!ns.length) html += '<p class="empty">No notes yet. Notes are grouped by what they are about.</p>';
+    const groups = new Map();
+    for (const x of ns) { const k = x.source?.id || '-'; if (!groups.has(k)) groups.set(k, { source: x.source, items: [] }); groups.get(k).items.push(x); }
+    for (const [k, g] of groups) {
+      const n = cards.filter(c => c.source === g.source?.title).length;
+      html += `<div class="srchead"><b>${esc(g.source?.title || 'Other notes')}</b><button data-addnote="${esc(k)}">+ Notes</button></div>${n ? `<small style="color:var(--soft);font-size:12px">${n} to remember</small>` : ''}<ul class="rows">${g.items.map(row).join('')}</ul>`;
+    }
+  }
   body.innerHTML = html;
-  $('talk').onclick = () => { openEntry(null); startRecording(); };
-  $('write').onclick = () => { openEntry(null); setTimeout(() => $('input').focus(), 320); };
+  renderNP();
+  $('talk').onclick = () => { openEntry(null, { kind: 'journal' }); startRecording(); };
+  $('write').onclick = () => { openEntry(null, { kind: 'journal' }); setTimeout(() => $('input').focus(), 320); };
+  $('notesTile').onclick = () => pickSource(s => startNotes(s));
+  $('voiceTile').onclick = () => openVoice(due ? 'test' : 'talk');
+  body.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { view = b.dataset.view; store.set('journal-view', view); renderHome(); });
   body.querySelectorAll('.rows button').forEach(b => b.onclick = () => openEntry(b.dataset.id));
+  body.querySelectorAll('[data-addnote]').forEach(b => b.onclick = () => { const it = index.find(x => x.source?.id === b.dataset.addnote); startNotes({ source: b.dataset.addnote, title: it?.source?.title }); });
 }
 
 function unlock(msg) {
@@ -231,15 +383,72 @@ function unlock(msg) {
   };
 }
 
-// ---------- entry view ----------
-let entry = null;      // current entry object (null = new, not yet saved)
-let busy = '';         // status line while transcribing / thinking
-let lastErr = null;    // {message, retry}
-let editing = -1;      // index of a turn whose transcript is being fixed
-let editingKeeper = null;
+// ---------- sources (what notes are about) ----------
+async function loadSources() { sources = await api('/sources'); return sources; }
+async function pickSource(done, { allowNone = false } = {}) {
+  openSheet('<h2>What are these notes on?</h2><p class="sub">Loading…</p>');
+  try { await loadSources(); } catch (e) { $('sheetBody').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const own = sources.own || [], books = sources.books || [];
+  let html = `<h2>${allowNone ? 'What would you like to talk about?' : 'What are these notes on?'}</h2>`;
+  if (allowNone) html += `<ul class="rows"><li><button data-src=""><span class="x"><span class="t">Anything</span><small>Your journal and everything you’ve kept</small></span></button></li></ul>`;
+  if (own.length) html += `<div class="label" style="margin-top:14px">Your texts</div><ul class="rows">${own.map(s => `<li><button data-src="${s.id}"><span class="x"><span class="t">${esc(s.title)}</span><small>${esc([s.author, s.part].filter(Boolean).join(' · '))}${s.chars ? ' · text uploaded' : ''}</small></span></button></li>`).join('')}</ul>`;
+  if (books.length) html += `<div class="label" style="margin-top:14px">In your Jabber library</div><ul class="rows">${books.map(s => `<li><button data-src="${s.id}"><span class="x"><span class="t">${esc(s.title)}</span><small>${esc(s.author)}</small></span></button></li>`).join('')}</ul>`;
+  if (!allowNone) html += `<button class="primary" id="newSrc">+ Something new</button>`;
+  $('sheetBody').innerHTML = html;
+  $('sheetBody').querySelectorAll('[data-src]').forEach(b => b.onclick = () => {
+    const id = b.dataset.src; const s = [...own, ...books].find(x => x.id === id);
+    closeSheet(); done(id ? { source: id, title: s?.title } : null);
+  });
+  if ($('newSrc')) $('newSrc').onclick = () => newSourceSheet(done);
+}
 
-function openEntry(id) {
-  entry = null; busy = ''; lastErr = null; editing = -1; editingKeeper = null;
+function newSourceSheet(done) {
+  openSheet(`<h2>Something new</h2><p class="sub">A book, essay or article. Add its text if you have it, so Claude can check your notes against it and test you on it.</p>
+    <input type="text" id="sTitle" placeholder="Title (e.g. Coventry)">
+    <input type="text" id="sAuthor" placeholder="Author">
+    <input type="text" id="sPart" placeholder="Chapter or essay (optional)">
+    <textarea id="sText" rows="5" placeholder="Paste the text (optional)"></textarea>
+    <label class="filebtn">Upload a text file or PDF<input type="file" id="sFile" accept=".txt,.md,.text,.pdf,text/plain,application/pdf"></label>
+    <label class="check"><input type="checkbox" id="sNarrate"> Also turn the text into an audiobook in Jabber</label>
+    <button class="primary" id="sGo">Start notes</button><p class="msg" id="sMsg"></p>`);
+  $('sFile').onchange = async () => {
+    const f = $('sFile').files[0]; if (!f) return;
+    $('sMsg').textContent = 'Reading ' + f.name + '…';
+    try {
+      let text;
+      if (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) {
+        const { extractPdf } = await import('/js/pdf.js');
+        const out = await extractPdf(f, (i, n) => { $('sMsg').textContent = `Reading page ${i} of ${n}…`; });
+        text = out.pages.join('\n\n');
+        if (!$('sTitle').value && out.title) $('sTitle').value = out.title;
+      } else text = await f.text();
+      $('sText').value = text;
+      if (!$('sTitle').value) $('sTitle').value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+      $('sMsg').textContent = `${text.length.toLocaleString()} characters ready.`;
+    } catch (e) { $('sMsg').textContent = 'Couldn’t read that file: ' + e.message; }
+  };
+  $('sGo').onclick = async () => {
+    const title = $('sTitle').value.trim();
+    if (!title) { $('sMsg').textContent = 'Give it a title.'; return; }
+    $('sGo').disabled = true; $('sMsg').textContent = 'Saving…';
+    try {
+      const s = await post('/sources', { title, author: $('sAuthor').value, part: $('sPart').value, text: $('sText').value, narrate: $('sNarrate').checked });
+      closeSheet(); done({ source: s.id, title: s.title });
+    } catch (e) { $('sGo').disabled = false; $('sMsg').textContent = e.message; }
+  };
+}
+
+function startNotes({ source, title, part }) {
+  if (!source) return;
+  openEntry(null, { kind: 'notes', source, part, title });
+}
+
+// ---------- entry view ----------
+let entry = null, draft = null; // draft: {kind, source, part, title} for a new entry
+let busy = '', lastErr = null, editing = -1, editingKeeper = null;
+
+function openEntry(id, newDraft) {
+  entry = null; draft = newDraft || null; busy = ''; lastErr = null; editing = -1; editingKeeper = null;
   $('entry').classList.add('open');
   document.body.style.overflow = 'hidden';
   renderEntry();
@@ -259,46 +468,92 @@ $('close').onclick = closeEntry;
 $('done').onclick = closeEntry;
 $('del').onclick = async () => {
   if (!entry) return closeEntry();
-  if (!confirm('Delete this entry, its recordings and its keepers?')) return;
+  if (!confirm('Delete this entry, its recordings and what you kept from it?')) return;
   await api('/e/' + entry.id, { method: 'DELETE' }).catch(() => {});
   closeEntry();
 };
+const kindOf = () => entry?.kind || draft?.kind || 'journal';
+const newParams = () => { // query for creating an entry
+  const p = new URLSearchParams({ kind: kindOf() });
+  if (draft?.source) p.set('source', draft.source);
+  if (draft?.part) p.set('part', draft.part);
+  return p.toString();
+};
 
 function renderEntry() {
-  const e = entry;
-  $('when').textContent = e ? `${day(e.date)} · ${clock(e.date)}` : day(new Date().toISOString());
-  $('etitle').textContent = e?.title || '';
+  const e = entry, notes = kindOf() === 'notes';
+  $('when').textContent = (notes ? 'Notes · ' : '') + (e ? `${day(e.date)} · ${clock(e.date)}` : day(new Date().toISOString()));
+  $('etitle').textContent = e?.title || (notes ? (draft?.title || 'Notes') : '');
+  const src = e?.source || (draft?.source ? { title: draft.title, part: draft.part } : null);
+  $('srcline').innerHTML = src ? `On <b>${esc(srcName(src))}</b>${src.book ? ` · <button id="listen">Listen in Jabber</button>` : ''}` : '';
+  if ($('listen')) $('listen').onclick = () => EMBED ? toJabber({ type: 'open-book', book: src.book }) : (location.href = '/');
   $('del').parentElement.hidden = !e;
+  $('input').placeholder = notes ? 'Talk through what you read, or write…' : 'Talk, or write…';
   const turns = e?.turns || [];
   let html = '';
-  if (!turns.length && !busy && !rec) html = '<p class="hint">Talk for as long as you like. When you’re done, Claude answers briefly and suggests what might be worth keeping.</p>';
+  if (!turns.length && !busy && !rec) html = notes
+    ? '<p class="hint">Talk through what you read, in your own words, as much or as little as you like. Afterwards Claude can chunk it into parts you’ll be tested on.</p>'
+    : '<p class="hint">Talk for as long as you like. When you’re done, Claude answers briefly and suggests what might be worth keeping.</p>';
   turns.forEach((t, i) => {
     if (t.role === 'claude') { html += `<div class="msg-ai">${esc(t.text)}</div>`; return; }
-    if (editing === i) {
-      html += `<div class="msg-me"><textarea id="fix">${esc(t.text)}</textarea><div class="acts"><button data-save="${i}">Save</button><button data-canceledit>Cancel</button></div></div>`;
-      return;
-    }
+    if (editing === i) { html += `<div class="msg-me"><textarea id="fix">${esc(t.text)}</textarea><div class="acts"><button data-save="${i}">Save</button><button data-canceledit>Cancel</button></div></div>`; return; }
     const audio = (t.audio || []).length;
     html += `<div class="msg-me">${esc(t.text || (audio ? '(no words heard)' : ''))}<div class="acts">${audio ? `<button data-play="${i}">${playing === i ? I.pause : I.play}${playing === i ? 'Pause' : 'Listen'}</button>` : ''}<button data-edit="${i}">Fix text</button></div></div>`;
   });
   if (busy) html += `<div class="typing">${esc(busy)}</div>`;
   $('thread').innerHTML = html;
-  $('status').innerHTML = lastErr ? `<p class="err">${esc(lastErr.message)}${lastErr.retry ? ' · <button id="retry">Try again</button>' : ''}</p>` : '';
+  $('status').innerHTML = lastErr ? `<p class="err">${esc(lastErr.message)}${lastErr.retry ? ' · <button id="retry">Try again</button>' : ''}</p>` : (e?.lastError ? `<p class="err">${esc(e.lastError)}</p>` : '');
   if (lastErr?.retry) $('retry').onclick = () => { const r = lastErr.retry; lastErr = null; r(); };
-  if (e?.lastError && !lastErr) $('status').innerHTML = `<p class="err">${esc(e.lastError)}</p>`;
-
   $('thread').querySelectorAll('[data-play]').forEach(b => b.onclick = () => togglePlay(+b.dataset.play));
   $('thread').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { editing = +b.dataset.edit; renderEntry(); $('fix')?.focus(); });
   $('thread').querySelectorAll('[data-canceledit]').forEach(b => b.onclick = () => { editing = -1; renderEntry(); });
   $('thread').querySelectorAll('[data-save]').forEach(b => b.onclick = async () => {
     const i = +b.dataset.save, text = $('fix').value;
     editing = -1; entry.turns[i].text = text; renderEntry();
-    try { entry = await api('/e/' + entry.id + '/turn', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ i, text }) }); } catch (x) { lastErr = { message: x.message }; }
+    try { entry = await put('/e/' + entry.id + '/turn', { i, text }); } catch (x) { lastErr = { message: x.message }; }
     renderEntry();
   });
+  renderParts();
   renderKeepers();
 }
 
+// ---------- parts (notes, chunked for recall) ----------
+function renderParts() {
+  const box = $('partsBox'), e = entry;
+  const show = kindOf() === 'notes' && e && e.turns.some(t => t.role === 'me' && t.text);
+  box.hidden = !show;
+  if (!show) { box.innerHTML = ''; return; }
+  const ps = e.parts || [];
+  if (!ps.length) {
+    box.innerHTML = `<h3>Parts</h3><div class="keeper"><div class="k">Chunk these notes into a few parts, in the order of the text, each with an image to hang it on. Those parts are what you’ll be tested on.</div><div class="kacts"><button class="keep" id="chunk">Chunk into parts</button></div></div>`;
+    $('chunk').onclick = () => chunk();
+    return;
+  }
+  box.innerHTML = `<h3><span>${e.partsKept ? 'Parts · kept' : 'Parts'}</span><button id="rechunk">Redo</button></h3>${e.route ? `<p class="route">${esc(e.route)}</p>` : ''}
+    <div class="parts ${e.partsKept ? 'kept' : ''}">${ps.map((p, n) => `<div class="part"><span class="n">${n + 1}</span><div><div class="pt">${esc(p.title)}</div><div class="img">${esc(p.image)}</div>
+    <ul>${p.points.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${p.mine.length ? `<div class="mine"><b>You</b>${esc(p.mine.join(' '))}</div>` : ''}<div class="cue"><b>Recall:</b> ${esc(p.cue)}</div>
+    ${e.partsKept ? '' : `<button class="drop" data-pdrop="${p.id}">Remove this part</button>`}</div></div>`).join('')}</div>
+    <div class="kacts">${e.partsKept ? '<button id="unkeep">Stop testing me on these</button>' : '<button class="keep" id="keepParts">Keep these parts</button>'}</div>`;
+  $('rechunk').onclick = () => {
+    const how = prompt('Anything to change? (e.g. “fewer parts”, “keep the online point separate”) — or leave empty');
+    if (how !== null) chunk(how);
+  };
+  box.querySelectorAll('[data-pdrop]').forEach(b => b.onclick = () => saveParts(e.parts.filter(p => p.id !== b.dataset.pdrop), false));
+  if ($('keepParts')) $('keepParts').onclick = () => saveParts(e.parts, true);
+  if ($('unkeep')) $('unkeep').onclick = () => saveParts(e.parts, false);
+}
+async function chunk(instruction = '') {
+  busy = 'Chunking your notes into parts…'; renderEntry(); scrollDown();
+  try { entry = await post('/e/' + entry.id + '/parts', { instruction }); } catch (x) { lastErr = { message: x.message, retry: () => chunk(instruction) }; }
+  busy = ''; renderEntry();
+}
+async function saveParts(parts, kept) {
+  entry.parts = parts; entry.partsKept = kept; renderEntry();
+  try { entry = await put('/e/' + entry.id + '/parts', { parts, kept }); } catch (x) { lastErr = { message: x.message }; }
+  renderEntry();
+}
+
+// ---------- keepers (journal) ----------
 function renderKeepers() {
   const ks = (entry?.keepers || []).filter(k => k.status !== 'dropped');
   const box = $('keepers');
@@ -321,7 +576,7 @@ function renderKeepers() {
 let keeperSave = Promise.resolve();
 function saveKeepers() {
   const keepers = entry.keepers, id = entry.id;
-  keeperSave = keeperSave.then(() => api('/e/' + id + '/keepers', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keepers }) }))
+  keeperSave = keeperSave.then(() => put('/e/' + id + '/keepers', { keepers }))
     .catch(x => { lastErr = { message: 'Couldn’t save keepers: ' + x.message, retry: saveKeepers }; renderEntry(); });
 }
 
@@ -332,10 +587,9 @@ let playing = -1, playQueue = [];
 const player = $('player');
 function togglePlay(i) {
   if (playing === i) { player.pause(); playing = -1; renderEntry(); return; }
+  pauseBook();
   playQueue = entry.turns[i].audio.slice();
-  playing = i;
-  playNext();
-  renderEntry();
+  playing = i; playNext(); renderEntry();
 }
 function playNext() {
   const f = playQueue.shift();
@@ -356,20 +610,20 @@ $('send').onclick = async () => {
   if (!text || busy) return;
   input.value = ''; input.oninput();
   const id = entry?.id || 'new';
-  if (!entry) entry = { id: 'new', date: new Date().toISOString(), turns: [], keepers: [] };
+  if (!entry) entry = { id: 'new', kind: kindOf(), date: new Date().toISOString(), turns: [], keepers: [] };
   entry.turns.push({ role: 'me', text, audio: [] });
   busy = 'Saving…'; renderEntry(); scrollDown();
   try {
-    entry = await api('/e/' + id + '/text', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+    entry = await post('/e/' + id + '/text', { text, kind: kindOf(), source: draft?.source, part: draft?.part });
     await reply();
   } catch (x) { busy = ''; lastErr = { message: x.message }; renderEntry(); }
 };
 
-// ---------- talk (record) ----------
+// ---------- talk into an entry (record) ----------
 // Long recordings are cut into ~5-minute pieces and uploaded as they finish,
 // so nothing is lost if the phone gives up, and each piece fits KV and Whisper.
 const PIECE_MS = 5 * 60 * 1000;
-let rec = null; // {stream, recorder, started, piece, timer, cancelled, wakeLock, first}
+let rec = null;
 let uploads = Promise.resolve(), pendingPieces = 0;
 $('mic').onclick = () => startRecording();
 $('rstop').onclick = () => stopRecording();
@@ -379,26 +633,25 @@ function pickType() {
   for (const t of ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus']) if (window.MediaRecorder?.isTypeSupported?.(t)) return t;
   return '';
 }
+const micError = 'Jabber needs the microphone. Allow it in Settings › Safari › Microphone (or for the Home Screen app), then try again.';
 
 async function startRecording() {
   if (rec || busy) return;
-  player.pause();
+  player.pause(); pauseBook();
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-  catch (x) { lastErr = { message: 'Jabber needs the microphone. Allow it in Settings › Safari › Microphone (or for the Home Screen app), then try again.' }; renderEntry(); return; }
+  catch (x) { lastErr = { message: micError }; renderEntry(); return; }
   rec = { stream, started: Date.now(), cancelled: false, first: true, type: pickType() };
   try { rec.wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
   newPiece();
   rec.timer = setInterval(() => {
-    const s = (Date.now() - rec.started) / 1000;
-    $('rtime').textContent = mmss(s);
+    $('rtime').textContent = mmss((Date.now() - rec.started) / 1000);
     $('rnote').textContent = pendingPieces ? 'Listening · saving so far…' : 'Listening · screen stays on';
   }, 500);
   $('rtime').textContent = '0:00';
   $('composer').hidden = true; $('recbar').hidden = false;
   lastErr = null; renderEntry();
 }
-
 function newPiece() {
   const r = rec;
   const recorder = new MediaRecorder(r.stream, { ...(r.type ? { mimeType: r.type } : {}), audioBitsPerSecond: 32000 });
@@ -417,29 +670,22 @@ function newPiece() {
   clearTimeout(r.pieceTimer);
   r.pieceTimer = setTimeout(() => { if (rec === r && recorder.state === 'recording') recorder.stop(); }, PIECE_MS);
 }
-
 function endStream() {
   clearInterval(rec.timer); clearTimeout(rec.pieceTimer);
   rec.wakeLock?.release?.().catch(() => {});
   $('recbar').hidden = true; $('composer').hidden = false;
 }
-
 function stopRecording() {
   if (!rec) return;
   const r = rec;
   r.finishing = true;
-  // The last piece's onstop queues its upload; wait for that, then all uploads.
   const flushed = new Promise(ok => { r.onFinal = ok; setTimeout(ok, 4000); });
   if (r.recorder.state === 'recording') r.recorder.stop(); else r.onFinal();
   endStream();
   rec = null;
   busy = 'Transcribing…'; renderEntry(); scrollDown();
-  flushed.then(() => uploads).then(() => {
-    if (lastErr) { busy = ''; renderEntry(); return; }
-    reply();
-  });
+  flushed.then(() => uploads).then(() => { if (lastErr) { busy = ''; renderEntry(); return; } reply(); });
 }
-
 function cancelRecording() {
   if (!rec) return;
   rec.cancelled = true; rec.finishing = true;
@@ -448,16 +694,16 @@ function cancelRecording() {
   endStream();
   rec = null; renderEntry();
 }
-
 function queueUpload(blob, cont) {
   pendingPieces++;
   uploads = uploads.then(() => uploadPiece(blob, cont)).finally(() => pendingPieces--);
 }
 async function uploadPiece(blob, cont, tries = 0) {
-  if (blob.size < 1500) return; // nothing said
+  if (blob.size < 1500) return;
   const id = entry?.id && entry.id !== 'new' ? entry.id : 'new';
   try {
-    const r = await fetch(withKey(`${API}/e/${id}/audio${cont && id !== 'new' ? '?cont=1' : ''}`), { method: 'POST', headers: { 'content-type': blob.type }, body: blob });
+    const qs = id === 'new' ? '?' + newParams() : cont ? '?cont=1' : '';
+    const r = await fetch(withKey(`${API}/e/${id}/audio${qs}`), { method: 'POST', headers: { 'content-type': blob.type }, body: blob });
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(data.error || `Upload failed (${r.status})`);
     entry = data;
@@ -468,16 +714,187 @@ async function uploadPiece(blob, cont, tries = 0) {
     renderEntry();
   }
 }
-
 async function reply() {
   if (!entry || entry.id === 'new') { busy = ''; renderEntry(); return; }
-  busy = 'Claude is listening…'; renderEntry(); scrollDown();
-  try { entry = await api('/e/' + entry.id + '/reply', { method: 'POST' }); }
+  busy = kindOf() === 'notes' ? 'Claude is reading your notes…' : 'Claude is listening…'; renderEntry(); scrollDown();
+  try { entry = await post('/e/' + entry.id + '/reply'); }
   catch (x) { lastErr = { message: x.status === 412 ? 'Add your Anthropic key in Jabber › Settings first.' : x.message, retry: reply }; }
   busy = ''; renderEntry(); scrollDown();
 }
 
-addEventListener('beforeunload', ev => { if (rec || pendingPieces) { ev.preventDefault(); ev.returnValue = ''; } });
+// ---------- voice: talk it over / test me ----------
+// Turn by turn: you speak, a pause ends your turn, Claude answers out loud,
+// then it listens again. The mic is closed while it speaks (on iPhone an open
+// mic sends playback to the quiet earpiece).
+const V = { mode: 'talk', source: null, sourceTitle: '', state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '', ctx: null, unlocked: false };
+const orb = $('orb'), voiceOut = $('voiceOut');
+
+function openVoice(mode, source = null, sourceTitle = '') {
+  Object.assign(V, { mode, source, sourceTitle, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' });
+  $('voice').classList.add('open'); document.body.style.overflow = 'hidden';
+  renderVoice();
+}
+function closeVoice() {
+  stopListening(true); stopSpeaking();
+  V.state = 'idle';
+  $('voice').classList.remove('open'); document.body.style.overflow = '';
+  renderHome();
+}
+$('vclose').onclick = closeVoice; $('vend').onclick = closeVoice;
+document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = () => { if (V.state !== 'idle') { stopListening(true); stopSpeaking(); } Object.assign(V, { mode: b.dataset.vmode, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' }); renderVoice(); });
+
+function renderVoice() {
+  document.querySelectorAll('[data-vmode]').forEach(b => b.classList.toggle('on', b.dataset.vmode === V.mode));
+  $('vwhere').textContent = V.mode === 'test' ? 'Test me' : 'Talk it over';
+  const due = dueCards().filter(c => !V.sourceTitle || c.source === V.sourceTitle).length;
+  $('vsrc').innerHTML = V.mode === 'test'
+    ? `${V.sourceTitle ? 'On <b>' + esc(V.sourceTitle) + '</b>' : 'Everything you’ve kept'} · ${due} due · <button id="vpick">Change</button>`
+    : `About <b>${esc(V.sourceTitle || 'anything')}</b> · <button id="vpick">Change</button>`;
+  $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.entryId = 'new'; V.queue = []; renderVoice(); }, { allowNone: true });
+  orb.className = 'orb ' + V.state;
+  orb.innerHTML = V.state === 'speaking' ? I.wave : I.mic;
+  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap to go again' : 'Tap to start', listening: 'Listening… pause when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
+  $('vprog').textContent = V.mode === 'test' && V.queue.length ? `${Math.min(V.i + 1, V.queue.length)} of ${V.queue.length}` : '';
+  $('vlast').innerHTML = (V.heard ? `<div class="me">“${esc(V.heard)}”</div>` : '') + (V.said ? `<div class="ai">${esc(V.said)}</div>` : '');
+}
+orb.onclick = () => {
+  unlockAudio();
+  if (V.state === 'idle') return V.mode === 'test' ? startTest() : listen();
+  if (V.state === 'listening') return stopListening(false);
+  if (V.state === 'speaking') { stopSpeaking(); afterSpeech(); }
+};
+
+// iPhone only lets audio play after a tap; play a moment of silence on the first tap.
+function unlockAudio() {
+  if (V.unlocked) return; V.unlocked = true;
+  const rate = 8000, n = 800, b = new ArrayBuffer(44 + n * 2), d = new DataView(b);
+  const w = (o, s) => [...s].forEach((c, i) => d.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+  d.setUint32(24, rate, true); d.setUint32(28, rate * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, 'data'); d.setUint32(40, n * 2, true);
+  voiceOut.src = URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+  voiceOut.play().catch(() => {});
+  try { V.ctx = V.ctx || new (window.AudioContext || window.webkitAudioContext)(); V.ctx.resume(); } catch {}
+}
+
+let L = null; // current listening session
+async function listen() {
+  pauseBook();
+  try { navigator.audioSession && (navigator.audioSession.type = 'play-and-record'); } catch {}
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch { V.state = 'idle'; V.said = micError; renderVoice(); return; }
+  const type = pickType();
+  const recorder = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32000 });
+  const chunks = [];
+  recorder.ondataavailable = ev => ev.data.size && chunks.push(ev.data);
+  L = { stream, recorder, chunks, type, started: Date.now(), spoke: false, lastLoud: 0, floor: null };
+  recorder.onstop = () => onHeard(L0);
+  const L0 = L;
+  recorder.start(500);
+  V.state = 'listening'; renderVoice();
+  // Simple voice-activity detection: end the turn after ~1.8 s of quiet.
+  try {
+    const src = V.ctx.createMediaStreamSource(stream), an = V.ctx.createAnalyser();
+    an.fftSize = 1024; src.connect(an); L.src = src;
+    const buf = new Float32Array(an.fftSize);
+    L.vad = setInterval(() => {
+      an.getFloatTimeDomainData(buf);
+      let sum = 0; for (const v of buf) sum += v * v;
+      const rms = Math.sqrt(sum / buf.length), t = Date.now() - L0.started;
+      if (t < 500) { L0.floor = Math.max(L0.floor || 0, rms); return; }
+      const loud = rms > Math.max(0.012, (L0.floor || 0) * 2.5);
+      orb.style.transform = `scale(${1 + Math.min(.18, rms * 3)})`;
+      if (loud) { L0.spoke = true; L0.lastLoud = Date.now(); }
+      if (L0.spoke && Date.now() - L0.lastLoud > 1800) stopListening(false);
+      if (!L0.spoke && t > 15000) stopListening(false);
+      if (t > 180000) stopListening(false);
+    }, 100);
+  } catch { /* no level meter: tap the orb to finish */ }
+}
+function stopListening(discard) {
+  if (!L) return;
+  const l = L; L = null;
+  clearInterval(l.vad); orb.style.transform = '';
+  try { l.src?.disconnect(); } catch {}
+  l.discard = discard;
+  if (l.recorder.state === 'recording') l.recorder.stop();
+  l.stream.getTracks().forEach(t => t.stop());
+  if (!discard) { V.state = 'thinking'; renderVoice(); }
+}
+async function onHeard(l) {
+  if (l.discard) return;
+  const blob = new Blob(l.chunks, { type: (l.recorder.mimeType || l.type || 'audio/mp4').split(';')[0] });
+  if (!l.spoke && blob.size < 6000) { V.state = 'idle'; V.said = V.said || ''; $('vstate').textContent = 'I didn’t hear anything · tap to try again'; orb.className = 'orb'; return; }
+  try {
+    let res;
+    if (V.mode === 'test') {
+      const card = V.queue[V.i];
+      res = await (await fetchJSON(`${API}/review/${card.id}`, blob)).json();
+      if (res.error) throw new Error(res.error);
+      V.scores.push(res.score); V.i++;
+      const next = V.queue[V.i];
+      V.heard = res.heard;
+      V.said = res.say + (next ? ` Next. ${next.cue}` : ` That’s all ${V.queue.length}. ${summaryLine()}`);
+    } else {
+      const qs = new URLSearchParams({ mode: 'talk' }); if (V.source && V.entryId === 'new') qs.set('source', V.source);
+      res = await (await fetchJSON(`${API}/e/${V.entryId}/talk?${qs}`, blob)).json();
+      if (res.error) throw new Error(res.error);
+      V.entryId = res.entry.id; V.heard = res.heard;
+      V.said = res.say || 'Sorry, I didn’t catch that. Say it again?';
+    }
+    renderVoice();
+    await say(V.said);
+  } catch (x) { V.state = 'idle'; V.said = x.message === 'private' ? 'Your key isn’t valid here.' : 'Something went wrong: ' + x.message; renderVoice(); }
+}
+async function fetchJSON(path, blob) {
+  const r = await fetch(withKey(path), { method: 'POST', headers: { 'content-type': blob.type }, body: blob });
+  if (r.status === 401) throw new Error('private');
+  return r;
+}
+function summaryLine() {
+  const good = V.scores.filter(s => s >= 2).length;
+  return good === V.scores.length ? 'You kept every one.' : `You kept ${good} of ${V.scores.length} well. The others will come back sooner.`;
+}
+
+async function say(text) {
+  V.state = 'speaking'; renderVoice();
+  try { navigator.audioSession && (navigator.audioSession.type = 'playback'); } catch {}
+  try {
+    const r = await fetch(withKey(API + '/tts'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+    if (!r.ok) throw new Error('tts');
+    voiceOut.src = URL.createObjectURL(await r.blob());
+    voiceOut.onended = () => afterSpeech();
+    await voiceOut.play();
+  } catch {
+    // Fall back to the phone's own voice.
+    if (!window.speechSynthesis) return afterSpeech();
+    const u = new SpeechSynthesisUtterance(text);
+    u.voice = speechSynthesis.getVoices().find(v => /en-GB/.test(v.lang)) || null;
+    u.onend = () => afterSpeech();
+    speechSynthesis.speak(u);
+  }
+}
+function stopSpeaking() { voiceOut.onended = null; voiceOut.pause(); try { speechSynthesis.cancel(); } catch {} }
+function afterSpeech() {
+  if (!$('voice').classList.contains('open')) return;
+  if (V.mode === 'test' && V.i >= V.queue.length) { V.state = 'idle'; renderVoice(); renderHomeQuiet(); return; }
+  listen();
+}
+const renderHomeQuiet = () => api('/cards').then(c => { cards = c; }).catch(() => {});
+
+async function startTest() {
+  cards = await api('/cards').catch(() => cards);
+  let pool = cards.filter(c => !V.sourceTitle || c.source === V.sourceTitle);
+  let due = pool.filter(c => c.due <= Date.now()).sort((a, b) => a.due - b.due);
+  let intro;
+  if (!pool.length) { V.said = 'There’s nothing to test yet. Keep some points or parts first.'; renderVoice(); return; }
+  if (due.length) intro = due.length === 1 ? 'One to recall today.' : `${Math.min(due.length, 6)} to recall today.`;
+  else { due = pool.slice().sort((a, b) => (a.last || 0) - (b.last || 0)).slice(0, 3); intro = 'Nothing is due yet, so here are a few to practise anyway.'; }
+  V.queue = due.slice(0, 6); V.i = 0; V.scores = []; V.heard = '';
+  V.said = `${intro} Take your time. ${V.queue[0].cue}`;
+  renderVoice();
+  await say(V.said);
+}
 
 renderHome();
 </script>

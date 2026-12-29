@@ -301,7 +301,7 @@ function b64(buf) {
 async function transcribe(env, buf) {
   if (!env.AI) throw err('Transcription is not switched on.', 503);
   const r = await env.AI.run('@cf/openai/whisper-large-v3-turbo', {
-    audio: b64(buf), task: 'transcribe', vad_filter: true,
+    audio: b64(buf), task: 'transcribe', language: 'en', vad_filter: true,
     initial_prompt: 'A spoken journal entry. Names that may come up: Jabber, Claude, Mother, Rachel Cusk, Coventry, Piaget, Kegan.',
   });
   return (r?.text || '').trim();
@@ -317,13 +317,20 @@ async function saveEntry(env, L, e) {
   await env.FILES.put(`library/_journal/${L}/e/${e.id}.json`, JSON.stringify(e));
   const key = `library/_journal/${L}/index.json`;
   const idx = ((await env.FILES.get(key, 'json')) || []).filter(x => x.id !== e.id);
-  idx.unshift({ id: e.id, date: e.date, title: e.title || '', preview: entryPreview(e), kept: e.keepers.filter(k => k.status === 'kept').length, updated: e.updated });
+  idx.unshift({ id: e.id, kind: e.kind || 'journal', source: e.source ? { id: e.source.id, title: e.source.title } : null, date: e.date, title: e.title || '', preview: entryPreview(e),
+    kept: e.keepers.filter(k => k.status === 'kept').length, parts: (e.parts || []).length, partsKept: !!e.partsKept, updated: e.updated });
   idx.sort((a, b) => b.date.localeCompare(a.date) || b.updated - a.updated);
   await env.FILES.put(key, JSON.stringify(idx));
 }
 
 async function loadEntry(env, L, id, create) {
-  if (id === 'new' && create) return { id: newId(), date: new Date().toISOString(), title: '', turns: [], keepers: [] };
+  if (id === 'new' && create) {
+    const kind = ['journal', 'notes', 'talk'].includes(create.kind) ? create.kind : 'journal';
+    const source = create.source ? await resolveSource(env, L, create.source) : null;
+    if (create.source && !source) throw err('Unknown source.', 400);
+    if (source && create.part) source.part = String(create.part).slice(0, 200);
+    return { id: newId(), kind, source, date: new Date().toISOString(), title: '', turns: [], keepers: [] };
+  }
   if (!/^[a-z0-9]+$/.test(id || '')) throw err('bad entry', 400);
   const e = await env.FILES.get(`library/_journal/${L}/e/${id}.json`, 'json');
   if (!e) throw err('No such entry.', 404);
@@ -366,7 +373,9 @@ async function journalReply(env, L, e) {
 
 The journal also exists to help them remember. They believe it is better to remember slowly than not at all, and they read and listen to books (in the Jabber app) and want to keep the ideas. So also suggest "keepers": the one to three things from what they said that are worth carrying for months, such as an insight, an idea from a book and what they made of it, a decision, or a connection. Ordinary news about their day is not a keeper unless it carries meaning. Do not repeat keepers they already have or have dropped. It is fine to suggest none.
 
-Today is ${new Date().toISOString().slice(0, 10)}.` },
+Today is ${new Date().toISOString().slice(0, 10)}.${e.kind === 'notes' ? `
+
+These are NOT journal entries: they are notes on a text${e.source ? ` (${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}${e.source.part ? ', ' + e.source.part : ''})` : ''}. Reply in one or two sentences: point to something that seems unclear, thin or missing from their account, or ask what they made of one part. Return no keepers (they will chunk the notes into parts instead). The title should name the text and section.` : ''}` },
       { type: 'text', text: `Recent entries:\n${recent || '(none yet)'}\n\nKeepers already decided in this entry:\n${known || '(none)'}` },
     ],
     messages: msgs,
@@ -374,25 +383,203 @@ Today is ${new Date().toISOString().slice(0, 10)}.` },
   const out = JSON.parse(textOf(data));
   e.turns.push({ role: 'claude', text: out.reply });
   if (out.title) e.title = out.title;
+  if (e.kind === 'notes') out.keepers = [];
   e.keepers = e.keepers.filter(k => k.status !== 'suggested').concat((out.keepers || []).slice(0, 3).map(k => ({ id: newId(), text: k.text, cue: k.cue, status: 'suggested' })));
   return e;
 }
 
-async function syncCards(env, L, e) {
+// Cards are what you get tested on: accepted keepers, and the parts of
+// notes once you keep them (plus one "route" card that walks all the parts).
+function cardsFor(e) {
+  const src = e.source?.title || '';
+  const out = e.keepers.filter(k => k.status === 'kept').map(k => ({ id: k.id, kind: 'keeper', text: k.text, cue: k.cue }));
+  if (e.partsKept && (e.parts || []).length) {
+    e.parts.forEach((p, n) => out.push({ id: p.id, kind: 'part', n: n + 1, title: p.title, image: p.image, points: p.points, mine: p.mine, text: `${p.title}: ${p.points.join(' ')}`, cue: p.cue }));
+    if (e.parts.length > 2) out.push({ id: e.id + 'route', kind: 'route', title: 'The whole route', text: `${e.route || ''}\n` + e.parts.map((p, n) => `${n + 1}. ${p.title} (${p.image})`).join('\n'),
+      cue: `Walk through ${src ? src + (e.source.part ? ', ' + e.source.part : '') : 'these notes'} from start to finish: name each part in order, and what happens there.` });
+  }
+  return out.map(c => ({ ...c, entry: e.id, source: src }));
+}
+
+async function syncCards(env, L, e, removed) {
   const key = `library/_journal/${L}/cards.json`;
   const cards = (await env.FILES.get(key, 'json')) || [];
-  const byId = new Map(cards.map(c => [c.id, c]));
-  for (const k of e.keepers) {
-    if (k.status === 'kept') {
-      const c = byId.get(k.id);
-      if (c) Object.assign(c, { text: k.text, cue: k.cue });
-      else byId.set(k.id, { id: k.id, entry: e.id, text: k.text, cue: k.cue, created: Date.now(), due: Date.now() + 86400000, interval: 1, reps: 0 });
-    } else byId.delete(k.id);
+  const fresh = removed ? [] : cardsFor(e);
+  const keep = cards.filter(c => c.entry !== e.id);
+  for (const f of fresh) {
+    const old = cards.find(c => c.id === f.id);
+    keep.push(old ? { ...old, ...f } : { ...f, created: Date.now(), due: Date.now() + 86400000, step: 0, reps: 0, history: [] });
   }
-  // Remove cards of keepers that belonged to this entry but no longer exist.
-  const ids = new Set(e.keepers.map(k => k.id));
-  for (const [id, c] of byId) if (c.entry === e.id && !ids.has(id)) byId.delete(id);
-  await env.FILES.put(key, JSON.stringify([...byId.values()]));
+  await env.FILES.put(key, JSON.stringify(keep));
+}
+
+// ---------- sources: what notes are about ----------
+// Your own sources (title, author, optional uploaded text) live in
+// sources.json + src/<id>.txt; Jabber books are sources too ("book:<id>").
+async function ownSources(env, L) { return (await env.FILES.get(`library/_journal/${L}/sources.json`, 'json')) || []; }
+async function resolveSource(env, L, id) {
+  if (String(id).startsWith('book:')) {
+    const b = (await bookInfo(env, id.slice(5)));
+    return b && b.id ? { id, title: b.title, author: b.author || '', book: b.id } : null;
+  }
+  const s = (await ownSources(env, L)).find(x => x.id === id);
+  return s ? { id: s.id, title: s.title, author: s.author || '', part: s.part || '' } : null;
+}
+async function sourceContext(env, L, source, limit = 150000) {
+  if (!source) return '';
+  if (source.book) {
+    const man = await env.FILES.get(`library/${source.book}/manifest.json`, 'json');
+    const lines = [];
+    for (const sec of (man?.sections || []).slice(0, 120)) {
+      const sm = await env.FILES.get(`library/_summaries/${source.book}/${sec.id}.json`, 'json');
+      lines.push(`${sec.title}${sm ? ': ' + sm.summary : ''}`);
+    }
+    return lines.length ? `Chapters of the book (with summaries where available):\n${lines.join('\n')}`.slice(0, limit) : '';
+  }
+  const text = await env.FILES.get(`library/_journal/${L}/src/${source.id}.txt`);
+  return text ? `Text of the source:\n<source>\n${text.slice(0, limit)}\n</source>` : '';
+}
+async function notesOn(env, L, sourceId, except) {
+  const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
+  const ids = idx.filter(x => x.source?.id === sourceId && x.id !== except && x.kind !== 'talk').slice(0, 12).map(x => x.id);
+  const es = await Promise.all(ids.map(id => env.FILES.get(`library/_journal/${L}/e/${id}.json`, 'json')));
+  return es.filter(Boolean).map(e => `--- Notes, ${e.date.slice(0, 10)}${e.title ? ' (' + e.title + ')' : ''} ---\n` + e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
+    + ((e.parts || []).length ? '\nParts:\n' + e.parts.map((p, n) => `${n + 1}. ${p.title}: ${p.points.join(' ')}${p.mine.length ? ' (his link: ' + p.mine.join(' ') + ')' : ''}`).join('\n') : '')).join('\n\n');
+}
+
+const PARTS_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['route', 'parts'],
+  properties: {
+    route: { type: 'string', description: 'One sentence describing the route through the parts (the order they come in and why), so the whole can be recalled as a journey.' },
+    parts: {
+      type: 'array', description: '5-7 parts, in the order of the route.',
+      items: {
+        type: 'object', additionalProperties: false, required: ['title', 'image', 'points', 'mine', 'cue'],
+        properties: {
+          title: { type: 'string', description: 'A short memorable name for the part (2-5 words).' },
+          image: { type: 'string', description: 'One vivid, concrete image that stands for this part, taken from the source where possible (a scene, an object, a person). Under 14 words.' },
+          points: { type: 'array', items: { type: 'string' }, description: '2-4 things the source says in this part, one plain sentence each.' },
+          mine: { type: 'array', items: { type: 'string' }, description: 'The listener\'s own connections or reactions for this part, close to their words. Empty if they made none.' },
+          cue: { type: 'string', description: 'A recall question that makes them rebuild the part from memory without giving it away.' },
+        },
+      },
+    },
+  },
+};
+
+async function makeParts(env, L, e, instruction) {
+  const notes = e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n\n');
+  if (notes.length < 200) throw err('Add a bit more to these notes first.', 400);
+  const ctx = await sourceContext(env, L, e.source, 120000);
+  const src = e.source ? `${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}${e.source.part ? ' — ' + e.source.part : ''}` : 'unknown source';
+  const data = await claude(env, {
+    max_tokens: 8000,
+    output_config: { effort: 'medium', ...jsonOut(PARTS_SCHEMA) },
+    system: [
+      { type: 'text', text: `You help someone remember what they read. They have made spoken notes on a text (a speech transcript, so forgive transcription slips, and ignore any passage that is garbled nonsense). Chunk the material into 5-7 thematic parts that will be easy to recall weeks later.
+
+How to chunk:
+- Each part is one idea or movement of the text, not a list of everything. Merge small points into the part they belong to; something mentioned twice belongs in one place.
+- Order the parts as a route that follows the text's own movement, so the whole can be recalled as a walk (or a drive) through stops. If the text has a natural setting or journey, use it.
+- Give each part a vivid concrete image as its handle, ideally a scene or object from the text itself.
+- Keep what the source says (points) separate from the listener's own links and reactions (mine). Never put their ideas in the author's mouth.
+- Stay faithful to the notes${ctx ? ' and the source text' : ''}; do not add claims that are in neither.
+- The cue should prompt recall of the whole part without giving away the answer.` },
+      ...(ctx ? [{ type: 'text', text: ctx, cache_control: { type: 'ephemeral' } }] : []),
+    ],
+    messages: [{ role: 'user', content: `Source: ${src}\n\nMy notes:\n<notes>\n${notes.slice(0, 80000)}\n</notes>${instruction ? '\n\nAlso: ' + instruction : ''}` }],
+  });
+  const out = JSON.parse(textOf(data));
+  e.route = out.route;
+  e.parts = (out.parts || []).slice(0, 9).map(p => ({ id: newId(), title: p.title, image: p.image, points: p.points || [], mine: p.mine || [], cue: p.cue }));
+  e.partsKept = false;
+  return e;
+}
+
+// ---------- talking it over (voice) and being tested ----------
+async function talkReply(env, L, e, mode) {
+  let ctx = '';
+  if (e.source) {
+    ctx = `They want to talk about ${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}.\n\nTheir notes on it:\n${(await notesOn(env, L, e.source.id, e.id)) || '(no notes yet)'}\n\n${await sourceContext(env, L, e.source, 100000)}`;
+  } else {
+    const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
+    const cards = (await env.FILES.get(`library/_journal/${L}/cards.json`, 'json')) || [];
+    ctx = `Recent journal entries and notes:\n${idx.filter(x => x.id !== e.id).slice(0, 15).map(x => `${x.date.slice(0, 10)} [${x.kind || 'journal'}${x.source ? ': ' + x.source.title : ''}] ${x.title}: ${x.preview}`).join('\n') || '(none)'}\n\nThings they have chosen to remember:\n${cards.slice(0, 40).map(c => `- ${c.source ? c.source + ': ' : ''}${c.text}`).join('\n') || '(none)'}`;
+  }
+  const msgs = [];
+  for (const t of e.turns) { const role = t.role === 'claude' ? 'assistant' : 'user'; if (msgs.length && msgs.at(-1).role === role) msgs.at(-1).content += '\n\n' + (t.text || ''); else msgs.push({ role, content: t.text || '(silence)' }); }
+  if (!msgs.length || msgs[0].role !== 'user') msgs.unshift({ role: 'user', content: '(starts talking)' });
+  const data = await claude(env, {
+    max_tokens: 1500,
+    output_config: { effort: 'low' },
+    system: [
+      { type: 'text', text: `You are a spoken conversation partner in Jabber Journal. Everything you write is read aloud, so write the way people talk: short sentences, no lists, no markdown, no headings, no parenthetical asides. Keep each turn under 70 words unless they ask for more. Their words reach you through speech recognition, so forgive slips.
+
+${mode === 'test' ? 'They asked you to test them. Ask one recall question at a time about the material below, wait for their answer, then say briefly what they got and the one most important thing they missed, and ask the next question. Prefer questions that make them rebuild ideas, not trivia.' : 'Talk with them about the material below: help them remember it, notice connections, and think further. Ask one question at a time. Be direct and curious, not flattering. If they ask you to test them, do it one question at a time.'}
+
+Keep clear what the source says, what their notes say, and what you think. If you do not know what the source says about something, say so rather than guessing.` },
+      { type: 'text', text: ctx.slice(0, 200000), cache_control: { type: 'ephemeral' } },
+    ],
+    messages: msgs,
+  });
+  const say = textOf(data).trim();
+  e.turns.push({ role: 'claude', text: say });
+  if (!e.title) e.title = e.source ? `Talking about ${e.source.title}` : 'Conversation';
+  return say;
+}
+
+const INTERVALS = [1, 3, 7, 16, 35, 90, 180]; // days
+const GRADE_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['score', 'say'],
+  properties: {
+    score: { type: 'integer', description: '0 = could not recall it, 1 = recalled a fragment, 2 = recalled the core, 3 = recalled it fully and easily.' },
+    say: { type: 'string', description: 'Spoken feedback, under 45 words: what they kept, then the single most important thing they missed (if anything). Warm but honest, no praise inflation.' },
+  },
+};
+async function reviewCard(env, L, cardId, answer) {
+  const key = `library/_journal/${L}/cards.json`;
+  const cards = (await env.FILES.get(key, 'json')) || [];
+  const c = cards.find(x => x.id === cardId);
+  if (!c) throw err('No such card.', 404);
+  const truth = [c.text, c.points?.length ? 'Points: ' + c.points.join(' ') : '', c.mine?.length ? 'Their own link: ' + c.mine.join(' ') : '', c.image ? 'Image: ' + c.image : ''].filter(Boolean).join('\n');
+  const data = await claude(env, {
+    max_tokens: 1200,
+    output_config: { effort: 'low', ...jsonOut(GRADE_SCHEMA) },
+    system: 'You check spoken recall in a memory practice app. Compare what the person said (a speech transcript, forgive slips) with what they were trying to remember. Judge meaning, not wording. Your feedback is read aloud.',
+    messages: [{ role: 'user', content: `${c.source ? 'Source: ' + c.source + '\n' : ''}Question: ${c.cue}\n\nWhat they wanted to remember:\n${truth}\n\nWhat they said:\n${answer || '(nothing)'}` }],
+  });
+  const g = JSON.parse(textOf(data));
+  const score = Math.max(0, Math.min(3, g.score | 0));
+  const step = score === 0 ? 0 : score === 1 ? Math.max(0, (c.step || 0) - 1) : Math.min(INTERVALS.length - 1, (c.step || 0) + (score === 3 ? 2 : 1));
+  Object.assign(c, { step, reps: (c.reps || 0) + 1, last: Date.now(), due: Date.now() + INTERVALS[step] * 86400000 - 3600000, history: [...(c.history || []), { at: Date.now(), score, said: String(answer || '').slice(0, 2000) }].slice(-20) });
+  await env.FILES.put(key, JSON.stringify(cards));
+  return { score, say: g.say, card: c };
+}
+
+// Speech for replies. Jabber's narrator voice ("alba", Kyutai Pocket TTS) is
+// used when a voice server is connected (library/_voice.json: {url, token});
+// otherwise Cloudflare's Aura voice. The app falls back to the phone's own voice.
+async function speak(env, text) {
+  const cfg = (await env.FILES.get('library/_voice.json', 'json')) || {};
+  if (cfg.url) {
+    try {
+      const r = await fetch(cfg.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(cfg.token ? { authorization: 'Bearer ' + cfg.token } : {}) }, body: JSON.stringify({ text, voice: cfg.voice || 'alba' }), signal: AbortSignal.timeout(20000) });
+      if (r.ok) return new Response(r.body, { headers: { 'content-type': r.headers.get('content-type') || 'audio/mpeg', 'x-voice': cfg.voice || 'alba', 'cache-control': 'no-store' } });
+    } catch { /* fall through */ }
+  }
+  if (!env.AI) throw err('No voice available.', 503);
+  const out = await env.AI.run('@cf/deepgram/aura-2-en', { text: text.slice(0, 1900), speaker: cfg.aura || 'pandora', encoding: 'mp3' }, { returnRawResponse: true });
+  if (!out.ok) throw err('Voice failed (' + out.status + ')', 502);
+  return new Response(out.body, { headers: { 'content-type': 'audio/mpeg', 'x-voice': 'aura:' + (cfg.aura || 'pandora'), 'cache-control': 'no-store' } });
+}
+
+async function audioIn(req) {
+  const type = (req.headers.get('content-type') || '').split(';')[0].trim();
+  const ext = AUDIO_EXT[type];
+  if (!ext) throw err(`Unsupported audio type ${type}`, 415);
+  const buf = await req.arrayBuffer();
+  if (buf.byteLength > MAX_AUDIO) throw err('That recording piece is too large.', 413);
+  return { buf, ext };
 }
 
 async function journal(req, env, path, L, url) {
@@ -406,6 +593,40 @@ async function journal(req, env, path, L, url) {
       if (!body) return new Response('Not found', { status: 404 });
       return serveBytes(req, body, TYPES[parts[1].split('.').pop()] || 'application/octet-stream', 'private, max-age=86400');
     }
+    if (parts[0] === 'tts' && req.method === 'POST') {
+      const { text = '' } = await req.json().catch(() => ({}));
+      if (!text.trim()) return json({ error: 'text' }, 400);
+      return await speak(env, text.trim());
+    }
+    if (parts[0] === 'sources' && !parts[1] && req.method === 'GET') {
+      const idx = (await env.FILES.get('library/index.json', 'json')) || { books: [] };
+      return json({ own: await ownSources(env, L), books: idx.books.map(b => ({ id: 'book:' + b.id, title: b.title, author: b.author || '', book: b.id })) });
+    }
+    if (parts[0] === 'sources' && !parts[1] && req.method === 'POST') {
+      const { title = '', author = '', part = '', text = '', narrate = false } = await req.json().catch(() => ({}));
+      if (!title.trim()) return json({ error: 'Give it a title.' }, 400);
+      if (text.length > 3000000) return json({ error: 'That text is too long.' }, 413);
+      const src = { id: newId(), title: title.trim().slice(0, 200), author: author.trim().slice(0, 200), part: part.trim().slice(0, 200), chars: text.length, created: Date.now() };
+      if (text.trim()) await env.FILES.put(base + 'src/' + src.id + '.txt', text);
+      if (narrate && text.trim().length >= 200) { // also becomes a Jabber audiobook
+        const iid = newId();
+        await env.FILES.put('library/_inbox/' + iid + '.txt', text);
+        await env.FILES.put('library/_inbox/' + iid + '.json', JSON.stringify({ id: iid, kind: 'text', name: src.title, title: src.title, author: src.author, size: text.length, status: 'queued', detail: 'Waiting for the narrator', created: Date.now() }));
+        src.inbox = iid;
+      }
+      const all = await ownSources(env, L); all.unshift(src);
+      await env.FILES.put(base + 'sources.json', JSON.stringify(all));
+      return json(src, 201);
+    }
+    if (parts[0] === 'sources' && parts[1] && parts[2] === 'text' && req.method === 'GET') {
+      return new Response((await env.FILES.get(base + 'src/' + parts[1] + '.txt')) || '', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+    }
+    if (parts[0] === 'review' && parts[1] && req.method === 'POST') {
+      let answer = '';
+      if ((req.headers.get('content-type') || '').startsWith('application/json')) answer = String((await req.json().catch(() => ({}))).text || '');
+      else { const { buf } = await audioIn(req); answer = buf.byteLength > 2000 ? await transcribe(env, buf) : ''; }
+      return json({ heard: answer, ...(await reviewCard(env, L, parts[1], answer)) });
+    }
     if (parts[0] !== 'e') return json({ error: 'unknown' }, 404);
     const [, id, action] = parts;
     if (!action && req.method === 'GET') return json(await loadEntry(env, L, id));
@@ -415,18 +636,14 @@ async function journal(req, env, path, L, url) {
       await env.FILES.delete(base + 'e/' + id + '.json');
       const idx = ((await env.FILES.get(base + 'index.json', 'json')) || []).filter(x => x.id !== id);
       await env.FILES.put(base + 'index.json', JSON.stringify(idx));
-      e.keepers = []; await syncCards(env, L, e);
+      await syncCards(env, L, e, true);
       return json({ ok: true });
     }
     if (action === 'audio' && req.method === 'POST') {
       // One recording segment. ?cont=1 appends it to the last thing they said
       // (long recordings are sent in ~5 minute pieces).
-      const type = (req.headers.get('content-type') || '').split(';')[0].trim();
-      const ext = AUDIO_EXT[type];
-      if (!ext) return json({ error: `Unsupported audio type ${type}` }, 415);
-      const buf = await req.arrayBuffer();
-      if (buf.byteLength > MAX_AUDIO) return json({ error: 'That recording piece is too large.' }, 413);
-      const e = await loadEntry(env, L, id, true);
+      const { buf, ext } = await audioIn(req);
+      const e = await loadEntry(env, L, id, { kind: url.searchParams.get('kind'), source: url.searchParams.get('source'), part: url.searchParams.get('part') });
       const file = `${e.id}-${newId()}.${ext}`;
       await env.FILES.put(base + 'a/' + file, buf);
       let text = '';
@@ -439,9 +656,9 @@ async function journal(req, env, path, L, url) {
       return json(e);
     }
     if (action === 'text' && req.method === 'POST') {
-      const { text = '' } = await req.json().catch(() => ({}));
+      const { text = '', kind, source, part } = await req.json().catch(() => ({}));
       if (!text.trim()) return json({ error: 'Nothing written.' }, 400);
-      const e = await loadEntry(env, L, id, true);
+      const e = await loadEntry(env, L, id, { kind, source, part });
       e.turns.push({ role: 'me', text: text.trim().slice(0, 50000), audio: [], at: Date.now() });
       await saveEntry(env, L, e);
       return json(e);
@@ -458,6 +675,41 @@ async function journal(req, env, path, L, url) {
       const e = await journalReply(env, L, await loadEntry(env, L, id));
       delete e.lastError;
       await saveEntry(env, L, e);
+      return json(e);
+    }
+    if (action === 'talk' && req.method === 'POST') {
+      // One spoken turn in a conversation: transcribe, answer, return the words to speak.
+      const { buf, ext } = await audioIn(req);
+      const e = await loadEntry(env, L, id, { kind: 'talk', source: url.searchParams.get('source') });
+      const file = `${e.id}-${newId()}.${ext}`;
+      await env.FILES.put(base + 'a/' + file, buf);
+      const heard = buf.byteLength > 2000 ? await transcribe(env, buf) : '';
+      e.turns.push({ role: 'me', text: heard, audio: [file], at: Date.now() });
+      const say = heard ? await talkReply(env, L, e, url.searchParams.get('mode')) : '';
+      await saveEntry(env, L, e);
+      return json({ heard, say, entry: e });
+    }
+    if (action === 'meta' && req.method === 'PUT') { // move notes to a source / change kind
+      const { kind, source } = await req.json().catch(() => ({}));
+      const e = await loadEntry(env, L, id);
+      if (['journal', 'notes', 'talk'].includes(kind)) e.kind = kind;
+      if (source !== undefined) e.source = source ? await resolveSource(env, L, source) : null;
+      await saveEntry(env, L, e); await syncCards(env, L, e);
+      return json(e);
+    }
+    if (action === 'parts' && req.method === 'POST') {
+      const { instruction = '' } = await req.json().catch(() => ({}));
+      const e = await makeParts(env, L, await loadEntry(env, L, id), String(instruction).slice(0, 1000));
+      await saveEntry(env, L, e); await syncCards(env, L, e);
+      return json(e);
+    }
+    if (action === 'parts' && req.method === 'PUT') {
+      const { parts: ps, kept } = await req.json().catch(() => ({}));
+      const e = await loadEntry(env, L, id);
+      if (Array.isArray(ps)) e.parts = ps.slice(0, 12).map(p => ({ id: /^[a-z0-9]+$/.test(p.id || '') ? p.id : newId(), title: String(p.title || '').slice(0, 200), image: String(p.image || '').slice(0, 300),
+        points: (p.points || []).map(String).slice(0, 8), mine: (p.mine || []).map(String).slice(0, 6), cue: String(p.cue || '').slice(0, 500) })).filter(p => p.title);
+      if (typeof kept === 'boolean') e.partsKept = kept;
+      await saveEntry(env, L, e); await syncCards(env, L, e);
       return json(e);
     }
     if (action === 'keepers' && req.method === 'PUT') {
@@ -526,8 +778,13 @@ export default {
       // Internal files (keys, inbox, progress) are never served directly.
       if (path.startsWith('/library/_')) return new Response('Not found', { status: 404 });
     }
-    // journal.edfornieles.com is the same Worker; its home is /journal/.
-    if (url.hostname.startsWith('journal.') && path === '/') path = '/journal/';
+    // journal.edfornieles.com opens Jabber on its Journal tab (one app, one key).
+    if (url.hostname.startsWith('journal.') && !path.startsWith('/library/')) {
+      const to = new URL('https://jabber.edfornieles.com/');
+      to.searchParams.set('tab', 'journal');
+      if (url.searchParams.get('key')) to.searchParams.set('key', url.searchParams.get('key'));
+      return Response.redirect(to.href, 302);
+    }
     if (path.endsWith('/')) path += 'index.html';
     // Keys are stored without the leading slash, e.g. "lab/index.html".
     const key = path.replace(/^\/+/, '');
