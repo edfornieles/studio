@@ -899,7 +899,7 @@ async function listen() {
   const L0 = L;
   recorder.start(500);
   V.state = 'listening'; renderVoice();
-  // Simple voice-activity detection: end the turn after ~1.8 s of quiet.
+  // Simple voice-activity detection: end the turn after ~1.2 s of quiet.
   try {
     const src = V.ctx.createMediaStreamSource(stream), an = V.ctx.createAnalyser();
     an.fftSize = 1024; src.connect(an); L.src = src;
@@ -912,7 +912,7 @@ async function listen() {
       const loud = rms > Math.max(0.012, (L0.floor || 0) * 2.5);
       orb.style.transform = `scale(${1 + Math.min(.18, rms * 3)})`;
       if (loud) { L0.spoke = true; L0.lastLoud = Date.now(); }
-      if (L0.spoke && Date.now() - L0.lastLoud > 1800) stopListening(false);
+      if (L0.spoke && Date.now() - L0.lastLoud > 1200) stopListening(false);
       if (!L0.spoke && t > 15000) stopListening(false);
       if (t > 180000) stopListening(false);
     }, 100);
@@ -964,16 +964,37 @@ function summaryLine() {
   return good === V.scores.length ? 'You kept every one.' : `You kept ${good} of ${V.scores.length} well. The others will come back sooner.`;
 }
 
+// Speak in sentence-sized pieces: the first plays while the rest are made, so the voice starts in about a second.
+function pieces(text) {
+  const ss = text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g) || [text];
+  const out = []; let cur = '';
+  for (const x of ss) { cur += x; if (cur.length >= (out.length ? 140 : 50)) { out.push(cur.trim()); cur = ''; } }
+  if (cur.trim()) out.push(cur.trim());
+  // Keep the first piece short so the voice starts quickly: split a long first sentence at a comma.
+  const f = out[0] || '', c = f.indexOf(', ', 25);
+  if (f.length > 90 && c > 0 && c < 80) out.splice(0, 1, f.slice(0, c + 1), f.slice(c + 2));
+  return out;
+}
+const ttsBlob = t => fetch(withKey(API + '/tts'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: t }) })
+  .then(r => { if (!r.ok) throw new Error('tts'); return r.blob(); });
 async function say(text) {
   V.state = 'speaking'; renderVoice();
   try { navigator.audioSession && (navigator.audioSession.type = 'playback'); } catch {}
+  const token = V.sayToken = {};
   try {
-    const r = await fetch(withKey(API + '/tts'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
-    if (!r.ok) throw new Error('tts');
-    voiceOut.src = URL.createObjectURL(await r.blob());
-    voiceOut.onended = () => afterSpeech();
-    await voiceOut.play();
+    const ps = pieces(text), jobs = [];
+    const get = i => (jobs[i] ||= ttsBlob(ps[i]));
+    for (let i = 0; i < ps.length; i++) {
+      const b = await get(i);
+      if (i + 1 < ps.length) get(i + 1); // make the next piece while this one plays
+      if (V.sayToken !== token) return;
+      voiceOut.src = URL.createObjectURL(b);
+      await new Promise((res, rej) => { voiceOut.onended = res; voiceOut.onerror = rej; voiceOut.play().catch(rej); });
+      if (V.sayToken !== token) return;
+    }
+    afterSpeech();
   } catch {
+    if (V.sayToken !== token) return;
     // Fall back to the phone's own voice.
     if (!window.speechSynthesis) return afterSpeech();
     const u = new SpeechSynthesisUtterance(text);
@@ -982,7 +1003,7 @@ async function say(text) {
     speechSynthesis.speak(u);
   }
 }
-function stopSpeaking() { voiceOut.onended = null; voiceOut.pause(); try { speechSynthesis.cancel(); } catch {} }
+function stopSpeaking() { V.sayToken = null; voiceOut.onended = null; voiceOut.pause(); try { speechSynthesis.cancel(); } catch {} }
 function afterSpeech() {
   if (!$('voice').classList.contains('open')) return;
   if (V.mode === 'test' && V.i >= V.queue.length) { V.state = 'idle'; renderVoice(); renderHomeQuiet(); return; }

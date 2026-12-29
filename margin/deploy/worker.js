@@ -118,6 +118,7 @@ async function settings(req, env, listener) {
 // cheap to read); summaries are cached in library/_summaries/<book>/.
 const MODEL = 'claude-opus-5-5';
 
+const FAST_MODEL = 'claude-sonnet-5-6';
 async function claude(env, body) {
   const key = await anthropicKey(env);
   if (!key) throw Object.assign(new Error('No Anthropic API key yet. Add one in Settings.'), { status: 412 });
@@ -464,7 +465,7 @@ const PARTS_SCHEMA = {
           image: { type: 'string', description: 'One vivid, concrete image that stands for this theme, taken from the source where possible (a scene, an object, a person). Under 14 words.' },
           instances: { type: 'array', items: { type: 'string' }, description: 'Every concrete instance of this theme in the notes: examples, scenes, people, numbers, phrases, arguments. One short line each (under 20 words), specific rather than general. Usually 3-8.' },
           mine: { type: 'array', items: { type: 'string' }, description: 'The listener\'s own connections or reactions for this theme, close to their words. Empty if they made none.' },
-          cue: { type: 'string', description: 'A recall question that asks for the theme and its instances without giving them away.' },
+          cue: { type: 'string', description: 'A short, open recall question about the core idea of this theme (what is the point, and why), without giving it away. Not a request to list examples.' },
         },
       },
     },
@@ -524,14 +525,17 @@ async function talkReply(env, L, e, mode) {
   for (const t of e.turns) { const role = t.role === 'claude' ? 'assistant' : 'user'; if (msgs.length && msgs.at(-1).role === role) msgs.at(-1).content += '\n\n' + (t.text || ''); else msgs.push({ role, content: t.text || '(silence)' }); }
   if (!msgs.length || msgs[0].role !== 'user') msgs.unshift({ role: 'user', content: '(starts talking)' });
   const data = await claude(env, {
+    model: FAST_MODEL, // spoken turns: speed matters more than depth
     max_tokens: 1500,
     output_config: { effort: 'low' },
     system: [
-      { type: 'text', text: `You are a spoken conversation partner in Jabber Journal. Everything you write is read aloud, so write the way people talk: short sentences, no lists, no markdown, no headings, no parenthetical asides. Keep each turn under 70 words unless they ask for more. Their words reach you through speech recognition, so forgive slips.
+      { type: 'text', text: `You are a spoken conversation partner in Jabber Journal. Everything you write is read aloud, so write the way people talk: short sentences, no lists, no markdown, no headings, no parenthetical asides. Keep each turn under 50 words unless they ask for more. Focus on core ideas, not getting every detail right. Their words reach you through speech recognition, so forgive slips.
 
-${mode === 'test' ? 'They asked you to test them. Ask one recall question at a time about the material below, wait for their answer, then say briefly what they got and the one most important thing they missed, and ask the next question. Prefer questions that make them rebuild ideas, not trivia.' : 'Talk with them about the material below: help them remember it, notice connections, and think further. Ask one question at a time. Be direct and curious, not flattering. If they ask you to test them, do it one question at a time.'}
+${mode === 'test' ? 'They asked you to test them. Ask one open question at a time about a core idea in the material below.' : 'Talk with them about the material below: help them remember it, notice connections, and think further. Ask one question at a time. Be direct and curious, not flattering. If they ask you to test them, ask one open question at a time about a core idea.'}
 
-Keep clear what the source says, what their notes say, and what you think. If you do not know what the source says about something, say so rather than guessing.` },
+When they answer a recall question, this is not an exam and nobody is being marked. What matters is the core idea, in their own words. If they have the gist, say so plainly ("Yes, that's it") and move on or go deeper; do not say "close", do not correct their wording, and do not swap their phrasing for the notes' phrasing. Only if they miss the core idea, give it back in one plain sentence. Details they remember from the book that are not in the notes are welcome: take them as theirs, don't flag them as unverified.
+
+Keep clear what you think versus what the source says, but don't police their memory.` },
       { type: 'text', text: ctx.slice(0, 200000), cache_control: { type: 'ephemeral' } },
     ],
     messages: msgs,
@@ -546,8 +550,8 @@ const INTERVALS = [1, 3, 7, 16, 35, 90, 180]; // days
 const GRADE_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['score', 'say'],
   properties: {
-    score: { type: 'integer', description: '0 = could not recall it, 1 = recalled a fragment, 2 = recalled the core, 3 = recalled it fully and easily.' },
-    say: { type: 'string', description: 'Spoken feedback, under 45 words: what they kept, then the single most important thing they missed (if anything). Warm but honest, no praise inflation.' },
+    score: { type: 'integer', description: '0 = nothing yet, 1 = a fragment, 2 = close to the core idea, 3 = has the core idea (details not needed).' },
+    say: { type: 'string', description: 'Spoken feedback, under 30 words: what they have; if they missed the core idea, the core idea in one sentence. No lists, no checklist of missing details, no praise inflation.' },
   },
 };
 async function reviewCard(env, L, cardId, answer) {
@@ -556,10 +560,10 @@ async function reviewCard(env, L, cardId, answer) {
   const c = cards.find(x => x.id === cardId);
   if (!c) throw err('No such card.', 404);
   const truth = [c.text, c.points?.length ? 'Instances:\n- ' + c.points.join('\n- ') : '', c.mine?.length ? 'Their own link: ' + c.mine.join(' ') : '', c.image ? 'Image: ' + c.image : ''].filter(Boolean).join('\n');
-  const data = await claude(env, {
+  const data = await claude(env, { model: FAST_MODEL,
     max_tokens: 1200,
     output_config: { effort: 'low', ...jsonOut(GRADE_SCHEMA) },
-    system: 'You check spoken recall in a memory practice app. Compare what the person said (a speech transcript, forgive slips) with what they were trying to remember. Judge meaning, not wording. For a theme with instances: 3 = the idea and most instances, 2 = the idea and a few instances, 1 = fragments, 0 = nothing. In your feedback name one or two instances they missed. Your feedback is read aloud.',
+    system: 'You are a friendly conversation partner in a memory practice app, not an examiner. The aim is to keep the core idea alive, not to recall everything perfectly. Compare what the person said (a speech transcript, forgive slips) with what they were trying to remember, judging meaning, never wording. Scoring: 3 = they have the core idea in their own words (examples are a bonus, not required); 2 = they are close to the core idea or have it partly; 1 = only a fragment or a single example; 0 = nothing yet. Feedback is read aloud: say what they have, and if they missed the core, give it back to them in one plain sentence. At most mention one vivid example as a hook, framed as a reminder, not a deduction. Never list what they forgot.',
     messages: [{ role: 'user', content: `${c.source ? 'Source: ' + c.source + '\n' : ''}Question: ${c.cue}\n\nWhat they wanted to remember:\n${truth}\n\nWhat they said:\n${answer || '(nothing)'}` }],
   });
   const g = JSON.parse(textOf(data));
@@ -698,11 +702,14 @@ async function journal(req, env, path, L, url) {
       if (!e.turns.length && url.searchParams.get('greeting')) e.turns.push({ role: 'claude', text: url.searchParams.get('greeting').slice(0, 2000) });
       const file = `${e.id}-${newId()}.${ext}`;
       await env.FILES.put(base + 'a/' + file, buf);
+      const t0 = Date.now();
       const heard = buf.byteLength > 2000 ? await transcribe(env, buf) : '';
+      const t1 = Date.now();
       e.turns.push({ role: 'me', text: heard, audio: [file], at: Date.now() });
       const say = heard ? await talkReply(env, L, e, url.searchParams.get('mode')) : '';
+      const t2 = Date.now();
       await saveEntry(env, L, e);
-      return json({ heard, say, entry: e });
+      return json({ heard, say, entry: e, ms: { hear: t1 - t0, think: t2 - t1 } });
     }
     if (action === 'greet' && req.method === 'POST') {
       // The welcome on a set of notes: a short, specific invitation to talk or be tested.
