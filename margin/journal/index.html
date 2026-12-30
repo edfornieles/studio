@@ -169,6 +169,7 @@ svg:not([fill]) { fill: currentColor; }
 .orb { width: 132px; height: 132px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; transition: transform .12s, background .2s; position: relative; }
 .orb svg { width: 40px; height: 40px; }
 .orb.listening { background: var(--accent); color: var(--accent-ink); }
+.vopts { display: flex; justify-content: center; gap: 14px; margin-top: 10px; }
 .orb.opening { background: var(--accent); color: var(--accent-ink); opacity: .55; animation: pulse 1s ease-in-out infinite; }
 .orb.thinking { background: var(--raised); color: var(--soft); animation: pulse 1.4s ease-in-out infinite; }
 .orb.speaking::after { content: ""; position: absolute; inset: -10px; border-radius: 50%; border: 2px solid var(--ink); opacity: .35; animation: pulse 1.2s ease-in-out infinite; }
@@ -242,6 +243,7 @@ svg:not([fill]) { fill: currentColor; }
     <div class="ptop"><button class="ic" id="vclose" aria-label="Close"></button><span class="where" id="vwhere">Talk</span><span style="width:44px"></span></div>
     <div class="vmodes"><button data-vmode="talk">Talk it over</button><button data-vmode="test">Test me</button></div>
     <div class="srcline" id="vsrc"></div>
+    <div class="vopts"><span class="sorts" id="vspeed"><button data-rate="1">1×</button><button data-rate="1.2">1.2×</button><button data-rate="1.4">1.4×</button></span><span class="sorts" id="vdepth"><button data-depth="quick">Quick</button><button data-depth="deep">Deep</button></span></div>
     <div class="vmid">
       <button class="orb" id="orb" aria-label="Talk"></button>
       <div class="vstate" id="vstate">Tap to start</div>
@@ -868,7 +870,14 @@ function closeVoice() {
 $('vclose').onclick = closeVoice; $('vend').onclick = closeVoice;
 document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = () => { if (V.state !== 'idle') { stopListening(true); stopSpeaking(); } Object.assign(V, { mode: b.dataset.vmode, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' }); renderVoice(); });
 
+const vrate = () => +(store.get('voice-rate') || 1.2);
+const vdepth = () => store.get('voice-depth') || 'quick';
+document.querySelectorAll('[data-rate]').forEach(b => b.onclick = () => { store.set('voice-rate', b.dataset.rate); voiceOut.playbackRate = vrate(); renderVoice(); });
+document.querySelectorAll('[data-depth]').forEach(b => b.onclick = () => { store.set('voice-depth', b.dataset.depth); renderVoice(); });
 function renderVoice() {
+  document.querySelectorAll('[data-rate]').forEach(b => b.classList.toggle('on', +b.dataset.rate === vrate()));
+  document.querySelectorAll('[data-depth]').forEach(b => b.classList.toggle('on', b.dataset.depth === vdepth()));
+  $('vdepth').hidden = V.mode === 'test';
   document.querySelectorAll('[data-vmode]').forEach(b => b.classList.toggle('on', b.dataset.vmode === V.mode));
   $('vwhere').textContent = V.mode === 'test' ? 'Test me' : 'Talk it over';
   const due = dueCards().filter(c => V.entryOnly ? c.entry === V.entryOnly : (!V.sourceTitle || c.source === V.sourceTitle)).length;
@@ -1008,7 +1017,7 @@ async function onHeard(l) {
       renderVoice();
       return say(V.said);
     }
-    const body = { text, audio, mode: 'talk' };
+    const body = { text, audio, mode: 'talk', quick: vdepth() === 'quick' };
     if (V.entryId === 'new') Object.assign(body, { source: V.source || undefined, part: V.part || undefined, greeting: V.greeting || undefined });
     const r = await fetch(withKey(`${API}/e/${V.entryId}/say?stream=1`), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
@@ -1049,13 +1058,15 @@ function speakQueue() {
       if (src) {
         if (V.state !== 'speaking') { V.state = 'speaking'; renderVoice(); vlog('voice-start', it.ready ? 'made' : 'stream'); }
         voiceOut.src = src;
+        voiceOut.preservesPitch = voiceOut.webkitPreservesPitch = true;
+        voiceOut.defaultPlaybackRate = voiceOut.playbackRate = vrate();
         await new Promise((res, rej) => { voiceOut.onended = res; voiceOut.onerror = rej; voiceOut.play().catch(rej); });
       } else throw new Error('no voice');
     } catch (x) {
       if (!fallback) vlog('voice-fallback', x?.message);
       fallback = true;
       if (V.state !== 'speaking') { V.state = 'speaking'; renderVoice(); }
-      if (window.speechSynthesis && V.sayToken === token) await new Promise(res => { const u = new SpeechSynthesisUtterance(it.text); u.voice = speechSynthesis.getVoices().find(v => /en-GB/.test(v.lang)) || null; u.onend = res; u.onerror = res; speechSynthesis.speak(u); });
+      if (window.speechSynthesis && V.sayToken === token) await new Promise(res => { const u = new SpeechSynthesisUtterance(it.text); u.rate = Math.min(1.5, vrate()); u.voice = speechSynthesis.getVoices().find(v => /en-GB/.test(v.lang)) || null; u.onend = res; u.onerror = res; speechSynthesis.speak(u); });
     }
     playing = false;
     if (V.sayToken === token) pump();

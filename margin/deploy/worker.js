@@ -791,7 +791,7 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
       return json(e.greeting);
     }
     if (action === 'say' && req.method === 'POST') { // a typed turn in a conversation
-      const { text = '', source, part, greeting, audio = [], mode } = await req.json().catch(() => ({}));
+      const { text = '', source, part, greeting, audio = [], mode, quick } = await req.json().catch(() => ({}));
       if (!text.trim()) return json({ error: 'Say something first.' }, 400);
       const e = await loadEntry(env, L, id, { kind: 'talk', source, part });
       if (!e.turns.length && greeting) e.turns.push({ role: 'claude', text: String(greeting).slice(0, 2000) });
@@ -803,11 +803,17 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
         const send = o => w.write(enc.encode(JSON.stringify(o) + '\n'));
         (async () => {
           try {
-            let pend = '';
-            const all = await claudeStream(env, await talkRequest(env, L, e, mode === 'test' ? 'test' : 'talk'), async d => {
+            let pend = '', sent = false;
+            const rq = await talkRequest(env, L, e, mode === 'test' ? 'test' : 'talk');
+            if (quick) rq.model = FAST_MODEL;
+            const all = await claudeStream(env, rq, async d => {
               pend += d;
               const m = pend.match(/^([\s\S]*?[.!?]["”’)]*)\s+(?=\S)/);
-              if (m && m[1].length >= 25) { await send({ s: plain(m[1]) }); pend = pend.slice(m[0].length); }
+              if (m && m[1].length >= 25) { await send({ s: plain(m[1]) }); pend = pend.slice(m[0].length); sent = true; }
+              else if (!sent && pend.length > 70) { // a long opening sentence: start speaking at the first comma
+                const c = pend.slice(30).search(/[,;:—–]\s/);
+                if (c >= 0) { const cut = 30 + c + 1; await send({ s: plain(pend.slice(0, cut)) }); pend = pend.slice(cut).trimStart(); sent = true; }
+              }
             });
             if (pend.trim()) await send({ s: plain(pend) });
             e.turns.push({ role: 'claude', text: plain(all) });
