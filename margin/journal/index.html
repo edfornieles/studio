@@ -169,6 +169,7 @@ svg:not([fill]) { fill: currentColor; }
 .orb { width: 132px; height: 132px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; transition: transform .12s, background .2s; position: relative; }
 .orb svg { width: 40px; height: 40px; }
 .orb.listening { background: var(--accent); color: var(--accent-ink); }
+.orb.opening { background: var(--accent); color: var(--accent-ink); opacity: .55; animation: pulse 1s ease-in-out infinite; }
 .orb.thinking { background: var(--raised); color: var(--soft); animation: pulse 1.4s ease-in-out infinite; }
 .orb.speaking::after { content: ""; position: absolute; inset: -10px; border-radius: 50%; border: 2px solid var(--ink); opacity: .35; animation: pulse 1.2s ease-in-out infinite; }
 .vstate { font-size: 14px; color: var(--soft); font-weight: 600; text-align: center; min-height: 1.4em; }
@@ -536,8 +537,8 @@ function renderTalk() {
   }
   if (talkBusy) html += `<div class="typing">${esc(talkBusy)}</div>`;
   box.innerHTML = html;
-  if ($('tAloud')) $('tAloud').onclick = () => openVoice('talk', entry.source.id, srcName(entry.source), { talkId: talk?.id, greeting, from: entry.id, part: entry.source.part });
-  if ($('tTest')) $('tTest').onclick = () => openVoice('test', entry.source.id, srcName(entry.source), { entryOnly: entry.id, from: entry.id });
+  if ($('tAloud')) $('tAloud').onclick = () => openVoice('talk', entry.source.id, srcName(entry.source), { talkId: talk?.id, greeting, from: entry.id, part: entry.source.part, start: true });
+  if ($('tTest')) $('tTest').onclick = () => openVoice('test', entry.source.id, srcName(entry.source), { entryOnly: entry.id, from: entry.id, start: true });
   if ($('tParts')) $('tParts').onclick = () => { etab = 'parts'; renderEntry(); };
 }
 async function sayTyped(text) {
@@ -852,8 +853,11 @@ function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
   Object.assign(V, { mode, source, sourceTitle, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
   $('voice').classList.add('open'); document.body.style.overflow = 'hidden';
   renderVoice();
+  // Opened by a tap on "Talk out loud" or "Test me": start straight away, no second tap.
+  if (opts.start) { unlockAudio(); mode === 'test' ? startTest() : listen(); }
 }
 function closeVoice() {
+  vlog('close', V.state); flushLog();
   stopListening(true); stopSpeaking();
   V.state = 'idle';
   $('voice').classList.remove('open');
@@ -874,7 +878,7 @@ function renderVoice() {
   $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.entryId = 'new'; V.queue = []; renderVoice(); }, { allowNone: true });
   orb.className = 'orb ' + V.state;
   orb.innerHTML = V.state === 'speaking' ? I.wave : I.mic;
-  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap to go again' : 'Tap to start', listening: 'Listening… tap when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
+  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap to go again' : 'Tap to start', opening: 'Opening the mic…', listening: 'Listening… tap when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
   $('vprog').textContent = V.mode === 'test' && V.queue.length ? `${Math.min(V.i + 1, V.queue.length)} of ${V.queue.length}` : '';
   $('vlast').innerHTML = (V.heard ? `<div class="me">“${esc(V.heard)}”</div>` : '') + (V.said ? `<div class="ai">${esc(V.said)}</div>` : '');
 }
@@ -882,7 +886,7 @@ orb.onclick = () => {
   unlockAudio();
   if (V.state === 'idle') return V.mode === 'test' ? startTest() : listen();
   if (V.state === 'listening') return stopListening(false);
-  if (V.state === 'speaking') { stopSpeaking(); afterSpeech(); }
+  if (V.state === 'speaking') { vlog('interrupt'); stopSpeaking(); afterSpeech(); }
 };
 
 // iPhone only lets audio play after a tap; play a moment of silence on the first tap.
@@ -898,15 +902,38 @@ function unlockAudio() {
 }
 
 let L = null; // current listening session
+// A small log of what the voice screen did, saved with the conversation so problems on the phone can be seen.
+function vlog(ev, d) { (V.log ||= []).push([Date.now() - (V.log0 ||= Date.now()), ev, d === undefined ? '' : String(d).slice(0, 160)]); }
+function flushLog() {
+  const id = V.entryId, ev = V.log;
+  if (!ev?.length || !id || id === 'new') return;
+  V.log = []; V.log0 = 0;
+  fetch(withKey(`${API}/e/${id}/vlog`), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ events: ev, ua: navigator.userAgent }), keepalive: true }).catch(() => {});
+}
+// Soft tones: rising when the mic opens, falling when your turn is sent.
+function blip(up) {
+  try {
+    const c = V.ctx; if (!c) return;
+    const o = c.createOscillator(), g = c.createGain(), t = c.currentTime;
+    o.frequency.setValueAtTime(up ? 520 : 780, t); o.frequency.exponentialRampToValueAtTime(up ? 780 : 520, t + .12);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + .02); g.gain.exponentialRampToValueAtTime(0.0001, t + .16);
+    o.connect(g).connect(c.destination); o.start(t); o.stop(t + .18);
+  } catch {}
+}
 // Listening: you tap when you're done (or ~4 s of quiet ends it). While you talk, each stretch
 // between pauses is sent off and transcribed, so little is left to do when you finish.
 const TURN_QUIET = 4000, CUT_QUIET = 700, MIN_PIECE = 2500;
 async function listen() {
+  if (V.state === 'opening' || L) return;
+  V.state = 'opening'; renderVoice();
   pauseBook();
   try { navigator.audioSession && (navigator.audioSession.type = 'play-and-record'); } catch {}
   let stream;
+  const asked = Date.now();
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-  catch { V.state = 'idle'; V.said = micError; renderVoice(); return; }
+  catch (x) { vlog('mic-error', x.name + ' ' + x.message); V.state = 'idle'; V.said = micError; renderVoice(); return; }
+  if (V.state !== 'opening' || !$('voice').classList.contains('open')) { stream.getTracks().forEach(t => t.stop()); return; } // closed meanwhile
+  vlog('mic-open', Date.now() - asked + 'ms');
   const type = pickType();
   const l = L = { stream, type, started: Date.now(), spoke: false, lastLoud: 0, floor: null, pieces: [], seg: null };
   const startSeg = () => {
@@ -927,6 +954,8 @@ async function listen() {
     }));
   };
   startSeg();
+  try { V.ctx?.state === 'suspended' && V.ctx.resume(); } catch {}
+  blip(true);
   V.state = 'listening'; renderVoice();
   try {
     const src = V.ctx.createMediaStreamSource(stream), an = V.ctx.createAnalyser();
@@ -937,13 +966,13 @@ async function listen() {
       let sum = 0; for (const v of buf) sum += v * v;
       const rms = Math.sqrt(sum / buf.length), t = Date.now() - l.started, now = Date.now();
       if (t < 500) { l.floor = Math.max(l.floor || 0, rms); return; }
-      const loud = rms > Math.max(0.012, Math.min(l.floor || 0, 0.01) * 2.5); // floor capped: speaking straight away isn't "background
+      const loud = rms > Math.max(0.008, Math.min(l.floor || 0, 0.01) * 2.5); // floor capped: speaking straight away isn't "background
       orb.style.transform = `scale(${1 + Math.min(.18, rms * 3)})`;
-      if (loud) { l.spoke = true; l.lastLoud = now; if (l.seg) l.seg.spoke = true; }
+      if (loud) { if (!l.spoke) vlog('speech', rms.toFixed(3)); l.spoke = true; l.lastLoud = now; if (l.seg) l.seg.spoke = true; }
       // a natural pause: send what's been said so far and keep listening
-      if (l.seg?.spoke && now - l.lastLoud > CUT_QUIET && now - l.seg.started > MIN_PIECE) { l.cut(); startSeg(); }
-      if (l.spoke && now - l.lastLoud > TURN_QUIET) stopListening(false);
-      if (!l.spoke && t > 20000) stopListening(false);
+      if (l.seg?.spoke && now - l.lastLoud > CUT_QUIET && now - l.seg.started > MIN_PIECE) { vlog('piece'); l.cut(); startSeg(); }
+      if (l.spoke && now - l.lastLoud > TURN_QUIET) { vlog('end', 'quiet'); stopListening(false); }
+      if (!l.spoke && t > 30000) { vlog('end', 'no speech'); stopListening(false); }
       if (t > 600000) stopListening(false);
     }, 100);
   } catch { /* no level meter: tap the orb to finish */ l.spoke = true; if (l.seg) l.seg.spoke = true; }
@@ -954,7 +983,10 @@ function stopListening(discard) {
   clearInterval(l.vad); orb.style.transform = '';
   try { l.src?.disconnect(); } catch {}
   l.discard = discard;
-  if (!l.vad) { l.spoke = true; if (l.seg) l.seg.spoke = true; }
+  // When you tap to finish, send the last stretch even if the level meter missed it: the transcriber decides.
+  if (!discard && l.seg && Date.now() - l.seg.started > 800) l.seg.spoke = true;
+  if (!discard) blip(false);
+  vlog(discard ? 'mic-cancel' : 'mic-close', Math.round((Date.now() - l.started) / 100) / 10 + 's');
   l.cut();
   Promise.all(l.pieces).finally(() => l.stream.getTracks().forEach(t => t.stop()));
   if (!discard) { V.state = 'thinking'; renderVoice(); onHeard(l); }
@@ -963,6 +995,7 @@ async function onHeard(l) {
   const got = await Promise.all(l.pieces);
   const text = got.map(g => g.text || '').join(' ').replace(/\s+/g, ' ').trim();
   const audio = got.map(g => g.file).filter(Boolean);
+  vlog('heard', `${got.length} pieces, ${text.length} chars`);
   if (!text) { V.state = 'idle'; $('vstate').textContent = 'I didn’t hear anything · tap to try again'; orb.className = 'orb'; return; }
   V.heard = text;
   try {
@@ -992,41 +1025,48 @@ async function onHeard(l) {
         if (!line.trim()) continue;
         const m = JSON.parse(line);
         if (m.error) throw new Error(m.error);
-        if (m.s) { V.said += (V.said ? ' ' : '') + m.s; q.add(m.s); $('vlast').innerHTML = `<div class="me">“${esc(V.heard)}”</div><div class="ai">${esc(V.said)}</div>`; }
-        if (m.done) V.entryId = m.entry.id;
+        if (m.s) { if (!V.said) vlog('first-sentence'); V.said += (V.said ? ' ' : '') + m.s; q.add(m.s); $('vlast').innerHTML = `<div class="me">“${esc(V.heard)}”</div><div class="ai">${esc(V.said)}</div>`; }
+        if (m.done) { V.entryId = m.entry.id; vlog('reply-done'); }
       }
     }
     q.end();
-  } catch (x) { stopSpeaking(); V.state = 'idle'; V.said = x.message === 'private' ? 'Your key isn’t valid here.' : 'Something went wrong: ' + x.message; renderVoice(); }
+  } catch (x) { vlog('error', x.message); stopSpeaking(); V.state = 'idle'; V.said = x.message === 'private' ? 'Your key isn’t valid here.' : 'Something went wrong: ' + x.message; renderVoice(); }
 }
 // Plays sentences in order as they come; the next is fetched while one plays.
 function speakQueue() {
   const token = V.sayToken = {}, items = [];
   let ended = false, playing = false, i = 0, fallback = false;
-  V.state = 'speaking'; renderVoice();
   try { navigator.audioSession && (navigator.audioSession.type = 'playback'); } catch {}
   const pump = async () => {
     if (playing || V.sayToken !== token) return;
     if (i >= items.length) { if (ended) afterSpeech(); return; }
     playing = true;
     const it = items[i++];
-    if (items[i]) items[i].blob ||= ttsBlob(items[i].text).catch(() => null);
     try {
-      const b = fallback ? null : await (it.blob ||= ttsBlob(it.text));
-      if (V.sayToken !== token) return;
-      if (b) {
-        voiceOut.src = URL.createObjectURL(b);
+      if (fallback) throw new Error('fallback');
+      // A sentence already made plays at once; otherwise stream it, so it starts as soon as the first audio arrives.
+      const src = it.ready ? (it.b ? URL.createObjectURL(it.b) : null) : withKey(`${API}/tts?text=${encodeURIComponent(it.text)}`);
+      if (src) {
+        if (V.state !== 'speaking') { V.state = 'speaking'; renderVoice(); vlog('voice-start', it.ready ? 'made' : 'stream'); }
+        voiceOut.src = src;
         await new Promise((res, rej) => { voiceOut.onended = res; voiceOut.onerror = rej; voiceOut.play().catch(rej); });
       } else throw new Error('no voice');
-    } catch {
+    } catch (x) {
+      if (!fallback) vlog('voice-fallback', x?.message);
       fallback = true;
+      if (V.state !== 'speaking') { V.state = 'speaking'; renderVoice(); }
       if (window.speechSynthesis && V.sayToken === token) await new Promise(res => { const u = new SpeechSynthesisUtterance(it.text); u.voice = speechSynthesis.getVoices().find(v => /en-GB/.test(v.lang)) || null; u.onend = res; u.onerror = res; speechSynthesis.speak(u); });
     }
     playing = false;
     if (V.sayToken === token) pump();
   };
   return {
-    add(text) { const it = { text }; if (items.length <= i + 1) it.blob = ttsBlob(text).catch(() => null); items.push(it); pump(); },
+    add(text) {
+      const it = { text };
+      // the first sentence streams; later ones are made in the background while earlier ones play
+      if (items.length) ttsBlob(text).then(b => { it.b = b; it.ready = true; }, () => {});
+      items.push(it); pump();
+    },
     end() { ended = true; pump(); },
   };
 }
@@ -1082,6 +1122,7 @@ async function say(text) {
 function stopSpeaking() { V.sayToken = null; voiceOut.onended = null; voiceOut.pause(); try { speechSynthesis.cancel(); } catch {} }
 function afterSpeech() {
   if (!$('voice').classList.contains('open')) return;
+  vlog('voice-end'); flushLog();
   if (V.mode === 'test' && V.i >= V.queue.length) { V.state = 'idle'; renderVoice(); renderHomeQuiet(); return; }
   listen();
 }

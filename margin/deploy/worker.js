@@ -119,6 +119,7 @@ async function settings(req, env, listener) {
 const MODEL = 'claude-opus-5-5';
 
 const FAST_MODEL = 'claude-sonnet-5-6';
+const plain = t => String(t).replace(/[*_#`]+/g, '').replace(/\s+/g, ' ').trim(); // spoken text: no markdown marks
 async function claude(env, body) {
   const key = await anthropicKey(env);
   if (!key) throw Object.assign(new Error('No Anthropic API key yet. Add one in Settings.'), { status: 412 });
@@ -572,13 +573,13 @@ async function talkRequest(env, L, e, mode) {
   for (const t of e.turns) { const role = t.role === 'claude' ? 'assistant' : 'user'; if (msgs.length && msgs.at(-1).role === role) msgs.at(-1).content += '\n\n' + (t.text || ''); else msgs.push({ role, content: t.text || '(silence)' }); }
   if (!msgs.length || msgs[0].role !== 'user') msgs.unshift({ role: 'user', content: '(starts talking)' });
   return {
-    model: FAST_MODEL, // spoken turns: speed matters more than depth
+    model: mode === 'test' ? FAST_MODEL : MODEL, // discussion gets the stronger model; the reply is streamed so it starts quickly anyway
     max_tokens: 1500,
     output_config: { effort: 'low' },
     system: [
-      { type: 'text', text: `You are a spoken conversation partner in Jabber Journal. Everything you write is read aloud, so write the way people talk: short sentences, no lists, no markdown, no headings, no parenthetical asides. Keep each turn under 50 words unless they ask for more. Focus on core ideas, not getting every detail right. Their words reach you through speech recognition, so forgive slips.
+      { type: 'text', text: `You are a spoken conversation partner in Jabber Journal. Everything you write is read aloud, so write the way people talk: no lists, no markdown, no headings, no parenthetical asides. Their words reach you through speech recognition, so forgive slips.
 
-${mode === 'test' ? 'They asked you to test them. Ask one open question at a time about a core idea in the material below.' : 'Talk with them about the material below: help them remember it, notice connections, and think further. Ask one question at a time. Be direct and curious, not flattering. If they ask you to test them, ask one open question at a time about a core idea.'}
+${mode === 'test' ? 'They asked you to test them. Ask one open question at a time about a core idea in the material below. Keep test turns under 50 words.' : 'Talk like two intellectuals who have both read the same book, over a long dinner. You have read it closely and have your own views. When they raise a point, engage with it properly: say what Cusk actually does with it (paraphrase or briefly quote the passage), what you make of it, where it is strong or slippery, and connect it to other parts of the book, to their notes, or to other writers and ideas where that helps. Offer your own reading, and disagree when you do. Usually 80-160 words a turn, in flowing spoken sentences. You do not have to end with a question; when you do, make it a real one you are curious about, not a quiz. If they ask you to test them, switch to one open question at a time about a core idea.'}
 
 When they answer a recall question, this is not an exam and nobody is being marked. What matters is the core idea, in their own words. If they have the gist, say so plainly ("Yes, that's it") and move on or go deeper; do not say "close", do not correct their wording, and do not swap their phrasing for the notes' phrasing. Only if they miss the core idea, give it back in one plain sentence. Details they remember from the book that are not in the notes are welcome: take them as theirs, don't flag them as unverified.
 
@@ -661,6 +662,11 @@ async function journal(req, env, path, L, url) {
       await env.FILES.put(base + 'a/' + file, buf);
       const text = buf.byteLength > 2000 ? await transcribe(env, buf) : '';
       return json({ file, text });
+    }
+    if (parts[0] === 'tts' && req.method === 'GET') { // streamed, so an <audio> element can start playing as it arrives
+      const text = (url.searchParams.get('text') || '').trim();
+      if (!text) return json({ error: 'text' }, 400);
+      return await speak(env, text.slice(0, 1900));
     }
     if (parts[0] === 'tts' && req.method === 'POST') {
       const { text = '' } = await req.json().catch(() => ({}));
@@ -801,10 +807,10 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
             const all = await claudeStream(env, await talkRequest(env, L, e, mode === 'test' ? 'test' : 'talk'), async d => {
               pend += d;
               const m = pend.match(/^([\s\S]*?[.!?]["”’)]*)\s+(?=\S)/);
-              if (m && m[1].length >= 25) { await send({ s: m[1].trim() }); pend = pend.slice(m[0].length); }
+              if (m && m[1].length >= 25) { await send({ s: plain(m[1]) }); pend = pend.slice(m[0].length); }
             });
-            if (pend.trim()) await send({ s: pend.trim() });
-            e.turns.push({ role: 'claude', text: all.trim() });
+            if (pend.trim()) await send({ s: plain(pend) });
+            e.turns.push({ role: 'claude', text: plain(all) });
             if (!e.title) e.title = e.source ? e.source.title : 'Conversation';
             await saveEntry(env, L, e);
             await send({ done: true, entry: e });
@@ -816,6 +822,13 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
       const say = await talkReply(env, L, e, 'talk');
       await saveEntry(env, L, e);
       return json({ say, entry: e });
+    }
+    if (action === 'vlog' && req.method === 'POST') { // what the voice screen did, for fixing problems on the phone
+      const { events = [], ua = '' } = await req.json().catch(() => ({}));
+      const e = await loadEntry(env, L, id);
+      e.vlog = [...(e.vlog || []), { at: Date.now(), ua: String(ua).slice(0, 200), events: (Array.isArray(events) ? events : []).slice(0, 400) }].slice(-20);
+      await env.FILES.put(base + 'e/' + e.id + '.json', JSON.stringify(e));
+      return json({ ok: true });
     }
     if (action === 'meta' && req.method === 'PUT') { // move notes to a source / change kind
       const { kind, source, title, part } = await req.json().catch(() => ({}));
