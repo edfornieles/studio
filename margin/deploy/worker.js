@@ -1282,6 +1282,21 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
         later(updateLife(env, L, fresh, e.date.slice(0, 10), 'Jabber diary entry'));
         return json(e);
       }
+      if (e.kind === 'talk' && e.source) { // talking about a text: what you said becomes notes on it, and the parts are redone
+        const mine = e.turns.map((t, i) => ({ t, i })).filter(({ t, i }) => t.role === 'me' && !t.test && t.text && i >= (e.notedAt || 0));
+        const said = mine.map(({ t }) => t.text.trim()).join('\n\n');
+        if (said.length < 120) return json({ ok: true, notes: null });
+        const idx = (await env.FILES.get(base + 'index.json', 'json')) || [];
+        const low = x => String(x || '').toLowerCase();
+        const row = idx.find(x => x.kind === 'notes' && x.source?.id === e.source.id && low(x.source?.part) === low(e.source.part));
+        const n = row ? await loadEntry(env, L, row.id) : await loadEntry(env, L, 'new', { kind: 'notes', source: e.source.id, part: e.source.part });
+        n.turns.push({ role: 'me', text: said, audio: [], fromTalk: e.id, at: new Date().toISOString() });
+        e.notedAt = e.turns.length;
+        await saveEntry(env, L, n); await saveEntry(env, L, e);
+        // (if this fails, the notes page redoes the parts when opened)
+        try { const m = await makeParts(env, L, await loadEntry(env, L, n.id), ''); await saveEntry(env, L, m); await syncCards(env, L, m); } catch {}
+        return json({ ok: true, notes: n.id });
+      }
       if (e.about !== 'journal' || e.turns.length <= (e.lifeAt || 0)) return json({ ok: true });
       const fresh = e.turns.slice(e.lifeAt || 0).map(t => (t.role === 'claude' ? 'AI: ' : 'Them: ') + t.text).join('\n');
       e.lifeAt = e.turns.length; await saveEntry(env, L, e);

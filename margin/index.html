@@ -792,6 +792,7 @@ for (const ev of ['playing', 'pause', 'stalled', 'error']) {
     render();
   });
 }
+audio.addEventListener('ratechange', () => { if (book && m) render(); });
 audio.addEventListener('timeupdate', () => {
   render();
   if ('mediaSession' in navigator && audio.duration && navigator.mediaSession.setPositionState) {
@@ -885,10 +886,11 @@ function render() {
     $('pdfBtn').href = lib(book.id) + m.pdf + q + '#page=' + page;
     $('pdfBtn').title = 'Open the PDF at page ' + page;
   } else $('pdfBtn').style.visibility = 'hidden';
-  $('rem').textContent = '-' + fmt(d - t);
+  const rate = audio.playbackRate || 1; // time left is real listening time at the current speed
+  $('rem').textContent = '-' + fmt((d - t) / rate);
   if (!describing) {
     const pr = bookProgress(m, { idx, t });
-    $('booktime').textContent = `${human(pr.left)} left in book${m.sections.some(s => !s.file) ? ' (estimated)' : ''}`;
+    $('booktime').textContent = `${human(pr.left / rate)} left in book${rate !== 1 ? ` at ${rate}×` : ''}${m.sections.some(s => !s.file) ? ' (estimated)' : ''}`;
   }
   const fig = describing ? describing.fig : currentFigure();
   $('describe').hidden = !fig;

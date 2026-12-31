@@ -948,6 +948,7 @@ function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
 }
 function closeVoice() {
   vlog('close', V.state); flushLog();
+  if (V.mode === 'talk' && V.source && !V.about && V.entryId && V.entryId !== 'new') fetch(withKey(`${API}/e/${V.entryId}/wrap`), { method: 'POST', keepalive: true }).catch(() => {}); // what you said goes into your notes on it
   if (V.about === 'journal' && !V.diaryEntry && V.entryId && V.entryId !== 'new') fetch(withKey(`${API}/e/${V.entryId}/wrap`), { method: 'POST', keepalive: true }).catch(() => {});
   stopListening(true); stopSpeaking();
   V.state = 'idle';
