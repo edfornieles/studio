@@ -107,7 +107,12 @@ body.over .home { visibility: hidden; }
 .composer button { width: 40px; height: 40px; border-radius: 50%; background: var(--ink); color: var(--bg); font-size: 18px; font-weight: 700; flex: none; display: grid; place-items: center; }
 .composer button svg { width: 20px; height: 20px; }
 .recbar { display: flex; align-items: center; gap: 14px; max-width: 640px; width: 100%; margin: 0 auto; padding: 12px 20px calc(14px + env(safe-area-inset-bottom)); border-top: 1px solid var(--faint); background: var(--bg); }
-.recbar .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+.mic-wave { display: block; width: 92px; height: 24px; color: var(--accent); flex: none; }
+.recbar .mic-wave { width: clamp(38px, 12vw, 58px); }
+.recbar { gap: 10px; }
+.recbar .time { min-width: 0; }
+.vstate-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px 8px; }
+.vstate-row .mic-wave { width: 68px; height: 22px; }
 .recbar .time { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; flex: 1; }
 .recbar .time small { display: block; font-size: 12px; font-weight: 400; color: var(--soft); }
 .recbar .stop { padding: 11px 20px; background: var(--accent); color: var(--accent-ink); font-weight: 700; }
@@ -175,7 +180,7 @@ body.over .home { visibility: hidden; }
     <button id="send" aria-label="Send" hidden>↑</button>
   </div>
   <div class="recbar" id="recbar" hidden>
-    <span class="dot"></span>
+    <canvas class="mic-wave" id="rwave" width="192" height="64" aria-hidden="true" hidden></canvas>
     <span class="time"><span id="rtime">0:00</span><small id="rnote">Listening · screen stays on</small></span>
     <button class="cancel" id="rcancel">Cancel</button>
     <button class="stop" id="rstop">Done</button>
@@ -191,7 +196,7 @@ body.over .home { visibility: hidden; }
     <div class="vopts"><span class="sorts" id="vspeed"><button data-rate="1">1×</button><button data-rate="1.2">1.2×</button><button data-rate="1.4">1.4×</button></span><span class="sorts" id="vdepth"><button data-depth="quick">Quick</button><button data-depth="deep">Deep</button></span><select id="vvoice" aria-label="Conversation voice"><option value="aura">Aura (default)</option><option value="pandora">Pandora</option><option value="luna">Luna</option><option value="athena">Athena</option><option value="hera">Hera</option><option value="thalia">Thalia</option><option value="auto">Auto / Alba</option></select><button id="vpace" aria-pressed="false">Long pauses</button></div>
     <div class="vmid">
       <button class="orb" id="orb" aria-label="Talk"></button>
-      <div class="vstate" id="vstate">Tap to start</div>
+      <div class="vstate-row"><canvas class="mic-wave" id="vwave" width="192" height="64" aria-hidden="true" hidden></canvas><div class="vstate" id="vstate">Tap to start</div></div>
       <div class="vprog" id="vprog"></div>
       <div class="vlast" id="vlast"></div>
     </div>
@@ -686,14 +691,73 @@ function pickType() {
 }
 const micError = 'Jabber needs the microphone. Allow it in Settings › Safari › Microphone (or for the Home Screen app), then try again.';
 
+// The small waveform shows real local mic samples, not a simulated animation.
+// Reuse the conversation AudioContext. No output connection, upload or new mic.
+function micContext() {
+  try {
+    V.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+    V.ctx.resume().catch(() => {});
+    return V.ctx;
+  } catch { return null; }
+}
+function micWave(canvas, analyser) {
+  const g = canvas.getContext('2d');
+  if (!g) return () => {};
+  const samples = new Float32Array(analyser.fftSize);
+  const bars = 15, h = canvas.height, w = canvas.width;
+  const levels = new Float32Array(bars);
+  let frame = 0, last = -100, stopped = false;
+  canvas.hidden = false;
+  const draw = now => {
+    if (stopped) return;
+    if (now - last >= 40) {
+      last = now;
+      analyser.getFloatTimeDomainData(samples);
+      g.clearRect(0, 0, w, h);
+      g.fillStyle = getComputedStyle(canvas).color;
+      const n = Math.floor(samples.length / bars), step = w / bars;
+      for (let i = 0; i < bars; i++) {
+        let sum = 0;
+        for (let j = i * n; j < (i + 1) * n; j++) sum += samples[j] * samples[j];
+        const rms = Math.sqrt(sum / n);
+        const target = Math.min(1, Math.sqrt(Math.max(0, rms - .002)) * 2.9);
+        levels[i] = Math.max(target, levels[i] * .7);
+        const bh = 3 + levels[i] * (h - 6);
+        g.fillRect(i * step + step * .24, (h - bh) / 2, step * .52, bh);
+      }
+    }
+    frame = requestAnimationFrame(draw);
+  };
+  frame = requestAnimationFrame(draw);
+  return () => {
+    stopped = true; cancelAnimationFrame(frame); g.clearRect(0, 0, w, h); canvas.hidden = true;
+  };
+}
+function recordingWave(ctx, stream, canvas) {
+  if (!ctx) return () => {};
+  let source;
+  try {
+    source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024; source.connect(analyser);
+    const stop = micWave(canvas, analyser);
+    return () => { stop(); try { source.disconnect(); analyser.disconnect(); } catch {} };
+  } catch { try { source?.disconnect(); } catch {} return () => {}; }
+}
+
 async function startRecording() {
   if (rec || busy) return;
   player.pause(); pauseBook();
+  try { navigator.audioSession && (navigator.audioSession.type = 'play-and-record'); } catch {}
+  const ctx = micContext(); // resume from the user's tap, before awaiting permission
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
   catch (x) { lastErr = { message: micError }; renderEntry(); return; }
-  rec = { stream, started: Date.now(), cancelled: false, first: true, type: pickType() };
-  try { rec.wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+  if (!$('entry').classList.contains('open') || rec) { stream.getTracks().forEach(t => t.stop()); return; }
+  const r = rec = { stream, started: Date.now(), cancelled: false, first: true, type: pickType() };
+  r.stopWave = recordingWave(ctx, stream, $('rwave'));
+  // A wake-lock request need not delay showing the recording.
+  try { navigator.wakeLock?.request('screen').then(lock => { if (rec === r) r.wakeLock = lock; else lock.release().catch(() => {}); }).catch(() => {}); } catch {}
   newPiece();
   rec.timer = setInterval(() => {
     $('rtime').textContent = mmss((Date.now() - rec.started) / 1000);
@@ -722,7 +786,7 @@ function newPiece() {
   r.pieceTimer = setTimeout(() => { if (rec === r && recorder.state === 'recording') recorder.stop(); }, PIECE_MS);
 }
 function endStream() {
-  clearInterval(rec.timer); clearTimeout(rec.pieceTimer);
+  clearInterval(rec.timer); clearTimeout(rec.pieceTimer); rec.stopWave?.();
   rec.wakeLock?.release?.().catch(() => {});
   $('recbar').hidden = true; $('composer').hidden = false;
 }
@@ -996,6 +1060,8 @@ async function listen() {
   try {
     const src = V.ctx.createMediaStreamSource(stream), an = V.ctx.createAnalyser();
     an.fftSize = 1024; src.connect(an); l.src = src;
+    // Use the same analyser as turn detection, without changing its timing.
+    try { l.stopWave = micWave($('vwave'), an); } catch {}
     const buf = new Float32Array(an.fftSize);
     l.vad = setInterval(() => {
       an.getFloatTimeDomainData(buf);
@@ -1080,7 +1146,7 @@ function stopListening(discard, saveOnly = false) {
   if (!L) return;
   const l = L; L = null;
   const recorderDone = l.seg?.done || Promise.resolve();
-  clearInterval(l.vad); orb.style.transform = '';
+  clearInterval(l.vad); orb.style.transform = ''; l.stopWave?.();
   try { l.src?.disconnect(); } catch {}
   l.discard = discard;
   // When you tap to finish, send the last stretch even if the level meter missed it: the transcriber decides.
