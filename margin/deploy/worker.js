@@ -365,12 +365,98 @@ const REPLY_SCHEMA = {
   },
 };
 
+// ---------- the Google Doc diary ----------
+// A script inside their Google Doc diary sends its whole text here (PUT /archive) and collects new
+// Jabber diary entries (GET /export). The text is split into dated entries so a journal reply can
+// draw on the older ones. Jabber never holds Google credentials.
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const JABBER_MARK = 'From Jabber Journal';
+function dateHead(line) {
+  const t = line.replace(/[*_]/g, '').trim();
+  if (!t || t.length > 60) return null;
+  let m = t.match(/^(?:(mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?(?:the\s+)?(\d{1,2})(?:st|nd|rd|th|t)?\b(?:\s*(?:of\s+)?[\s/.-]*([a-z]{3,9}|\d{1,2})\b)?(?:[\s/.,-]*(\d{4}|\d{2})\b)?/i);
+  if (m && (m[1] || m[3])) {
+    const mo = m[3] ? (/^\d+$/.test(m[3]) ? +m[3] : MONTHS[m[3].slice(0, 3).toLowerCase()]) : 0;
+    if (m[3] && !(mo >= 1 && mo <= 12)) return null;
+    if (+m[2] < 1 || +m[2] > 31) return null;
+    return { day: +m[2], month: mo || 0, year: m[4] ? (m[4].length === 2 ? 2000 + +m[4] : +m[4]) : 0, label: t };
+  }
+  m = t.match(/^(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})?\b/i);
+  if (m && MONTHS[m[1].slice(0, 3).toLowerCase()] && +m[2] <= 31) return { day: +m[2], month: MONTHS[m[1].slice(0, 3).toLowerCase()], year: m[3] ? +m[3] : 0, label: t };
+  return null;
+}
+function parseArchive(text) {
+  const lines = String(text).replace(/\r/g, '').split('\n');
+  const out = []; let cur = null, year = 0, prevMonth = 0;
+  const firstYear = lines.map(dateHead).find(h => h?.year)?.year || new Date().getFullYear();
+  year = firstYear;
+  const close = () => { if (cur) { cur.text = cur.lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(); delete cur.lines; if (cur.text.length > 40 && !cur.text.includes(JABBER_MARK)) out.push(cur); } };
+  for (const line of lines) {
+    const h = dateHead(line);
+    if (h) {
+      close();
+      if (h.year) year = h.year;
+      else if (h.month && prevMonth && h.month > prevMonth) year -= 1; // newest first: a later month further down is the year before
+      const month = h.month || prevMonth;
+      if (month) prevMonth = month;
+      cur = { label: h.label, date: month ? `${year}-${String(month).padStart(2, '0')}-${String(h.day).padStart(2, '0')}` : `${year}`, lines: [] };
+    } else if (cur) cur.lines.push(line);
+  }
+  close();
+  return out;
+}
+const STOP = new Set('the a an and or but if then so to of in on at for with from by as is was were be been am are i me my we our you your it its this that these those there here have has had do did does not no just like really very about what which who when where how why can could would should will one some more much also get got feel felt think thought know thing things way day today yesterday going go'.split(' '));
+const words = t => String(t).toLowerCase().match(/[a-z][a-z']{2,}/g)?.filter(w => !STOP.has(w)) || [];
+// Meaning-based search: each diary entry is cut into ~1500-character pieces and embedded once, on import.
+const EMBED = '@cf/baai/bge-base-en-v1.5';
+async function embed(env, texts) {
+  const out = [];
+  for (let i = 0; i < texts.length; i += 50) {
+    const r = await env.AI.run(EMBED, { text: texts.slice(i, i + 50) });
+    out.push(...r.data);
+  }
+  return out;
+}
+const f32 = v => { const a = new Float32Array(v), b = new Uint8Array(a.buffer); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
+const unf32 = s => { const b = Uint8Array.from(atob(s), c => c.charCodeAt(0)); return new Float32Array(b.buffer); };
+async function indexArchive(env, L, entries) {
+  const pieces = [];
+  entries.forEach((e, i) => { for (let k = 0; k < e.text.length; k += 1500) pieces.push({ e: i, t: e.text.slice(k, k + 1500) }); });
+  const vecs = await embed(env, pieces.map(p => `${entries[p.e].label}\n${p.t}`));
+  await env.FILES.put(`library/_journal/${L}/archive-vec.json`, JSON.stringify(pieces.map((p, i) => [p.e, f32(vecs[i])])));
+  return pieces.length;
+}
+async function diaryRefs(env, L, text, n = 4) {
+  const [arch, vec] = await Promise.all([env.FILES.get(`library/_journal/${L}/archive.json`, 'json'), env.FILES.get(`library/_journal/${L}/archive-vec.json`, 'json')]);
+  if (!arch?.entries?.length || !vec?.length || !String(text).trim()) return '';
+  const [q] = await embed(env, [String(text).slice(0, 2000)]);
+  const best = new Map();
+  for (const [ei, s] of vec) { const v = unf32(s); let d = 0; for (let i = 0; i < v.length; i++) d += v[i] * q[i]; if (d > (best.get(ei) || 0)) best.set(ei, d); }
+  return [...best].sort((a, b) => b[1] - a[1]).slice(0, n).filter(([, d]) => d > 0.55)
+    .map(([ei]) => arch.entries[ei]).map(e => `[${e.date} · ${e.label}]\n${e.text.slice(0, 1800)}`).join('\n\n');
+}
+async function diaryRefsWords(env, L, text, n = 4) {
+  const arch = await env.FILES.get(`library/_journal/${L}/archive.json`, 'json');
+  if (!arch?.entries?.length) return '';
+  const q = new Map(); for (const w of words(text)) q.set(w, (q.get(w) || 0) + 1);
+  if (!q.size) return '';
+  const df = new Map(); for (const e of arch.entries) for (const w of new Set(words(e.text))) df.set(w, (df.get(w) || 0) + 1);
+  const N = arch.entries.length;
+  const scored = arch.entries.map(e => {
+    const seen = new Set(words(e.text)); let sc = 0;
+    for (const [w, c] of q) if (seen.has(w)) sc += Math.min(c, 3) * Math.log(N / (df.get(w) || 1));
+    return { e, sc: sc / Math.sqrt(1 + seen.size / 200) };
+  }).filter(x => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, n);
+  return scored.map(({ e }) => `[${e.date} · ${e.label}]\n${e.text.slice(0, 1800)}`).join('\n\n');
+}
+
 async function journalReply(env, L, e) {
   const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
   const recent = idx.filter(x => x.id !== e.id).slice(0, 8).map(x => `${x.date.slice(0, 10)}: ${x.title || x.preview}`).join('\n');
   const own = await ownSources(env, L), lib = ((await env.FILES.get('library/index.json', 'json')) || { books: [] }).books;
   const texts = [...own.map(x => `- ${x.title}${x.author ? ' by ' + x.author : ''}${x.chapters?.length ? ': ' + x.chapters.map(c => c.title).join('; ') : ''}`), ...lib.map(b => `- ${b.title}${b.author ? ' by ' + b.author : ''} (audiobook)`)].join('\n');
   const known = e.keepers.filter(k => k.status !== 'suggested').map(k => `- (${k.status}) ${k.text}`).join('\n');
+  const refs = (e.kind || 'journal') === 'journal' ? await diaryRefs(env, L, e.turns.filter(t => t.role === 'me').map(t => t.text).join(' ')).catch(() => '') : '';
   const convo = e.turns.map(t => ({ role: t.role === 'claude' ? 'assistant' : 'user', content: t.text || '(silence)' }));
   // The API needs alternating turns starting with the user; merge any runs.
   const msgs = [];
@@ -389,6 +475,7 @@ Today is ${new Date().toISOString().slice(0, 10)}.${e.kind === 'notes' ? `
 
 These are NOT journal entries: they are notes on a text${e.source ? ` (${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}${e.source.part ? ', ' + e.source.part : ''})` : ''}. Reply in one or two sentences: point to something that seems unclear, thin or missing from their account, or ask what they made of one part. Return no keepers (they will chunk the notes into parts instead). The title should name the section of the text (1-4 words).` : ''}` },
       { type: 'text', text: `Their texts (for "about"):\n${texts || '(none)'}\n\nRecent entries:\n${recent || '(none yet)'}\n\nKeepers already decided in this entry:\n${known || '(none)'}` },
+      ...(refs ? [{ type: 'text', text: `Older entries from their diary (their Google Doc, kept since 2015), chosen because they share words with today's entry. For reference only: if one genuinely connects (the same pattern, person or worry returning), you may mention it briefly with its date, e.g. "In March 2019 you wrote something close to this". Never quote private details they did not raise today, and do not force a link.\n\n${refs}` }] : []),
     ],
     messages: msgs,
   });
@@ -730,6 +817,33 @@ async function journal(req, env, path, L, url) {
       await env.FILES.put(base + 'a/' + file, buf);
       const text = url.searchParams.get('store') ? '' : buf.byteLength > 2000 ? await transcribe(env, buf) : '';
       return json({ file, text });
+    }
+    if (parts[0] === 'archive' && req.method === 'PUT') { // the whole Google Doc diary, as text
+      const text = await req.text();
+      if (text.length > 20e6) return json({ error: 'Too large.' }, 413);
+      const entries = parseArchive(text);
+      const prev = await env.FILES.get(base + 'archive.txt');
+      await env.FILES.put(base + 'archive.json', JSON.stringify({ at: Date.now(), chars: text.length, entries }));
+      const pieces = prev === text && await env.FILES.get(base + 'archive-vec.json') ? 'unchanged' : await indexArchive(env, L, entries);
+      await env.FILES.put(base + 'archive.txt', text);
+      return json({ ok: true, pieces, entries: entries.length, newest: entries[0]?.date, oldest: entries.at(-1)?.date });
+    }
+    if (parts[0] === 'archive' && req.method === 'GET') {
+      const a = await env.FILES.get(base + 'archive.json', 'json');
+      if (url.searchParams.get('q')) return json((await diaryRefs(env, L, url.searchParams.get('q'), 6)).split('\n\n[').map(x => x.split('\n')[0].replace(/^\[/, '')));
+      return json(a ? { at: a.at, chars: a.chars, entries: a.entries.length, newest: a.entries[0]?.date, oldest: a.entries.at(-1)?.date, sample: a.entries.slice(0, 40).map(e => [e.date, e.label]) } : null);
+    }
+    if (parts[0] === 'export' && req.method === 'GET') { // diary entries for the Google Doc, with their words
+      const since = +url.searchParams.get('since') || 0;
+      const idx = (await env.FILES.get(base + 'index.json', 'json')) || [];
+      const rows = idx.filter(x => (x.kind || 'journal') === 'journal' && (x.updated || 0) > since);
+      const out = [];
+      for (const x of rows) {
+        const e = await env.FILES.get(base + 'e/' + x.id + '.json', 'json'); if (!e) continue;
+        const said = e.turns.filter(t => t.role === 'me' && t.text).map(t => t.text.trim());
+        if (said.length) out.push({ id: e.id, date: e.date, title: e.title || '', updated: x.updated, paragraphs: said, keepers: (e.keepers || []).filter(k => k.status === 'kept').map(k => k.text) });
+      }
+      return json(out.sort((a, b) => a.date.localeCompare(b.date)));
     }
     if (parts[0] === 'listen' && (req.headers.get('upgrade') || '').toLowerCase() === 'websocket') {
       // Live speech recognition with end-of-turn detection: the phone streams 16 kHz PCM,
