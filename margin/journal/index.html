@@ -908,7 +908,7 @@ function renderVoice() {
   $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.entryId = 'new'; V.queue = []; renderVoice(); }, { allowNone: true });
   orb.className = 'orb ' + V.state;
   orb.innerHTML = V.state === 'speaking' ? I.wave : I.mic;
-  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap for the next essay' : 'Tap to start', opening: 'Opening the mic…', listening: 'Listening… tap when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
+  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap for the next essay' : 'Tap to start', opening: 'Opening the mic…', listening: L?.flux && !L.flux.broken ? 'Listening… I’ll know when you’ve finished' : 'Listening… tap when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
   $('vprog').textContent = V.mode === 'test' && V.queue.length ? `${Math.min(V.i + 1, V.queue.length)} of ${V.queue.length}` : '';
   $('vlast').innerHTML = (V.heard ? `<div class="me">“${esc(V.heard)}”</div>` : '') + (V.said ? `<div class="ai">${esc(V.said)}</div>` : '');
 }
@@ -985,6 +985,7 @@ async function listen() {
   };
   startSeg();
   try { V.ctx?.state === 'suspended' && V.ctx.resume(); } catch {}
+  if (store.get('voice-live') !== 'off') try { l.flux = startFlux(l, stream); } catch (x) { vlog('live-error', x.message); }
   blip(true);
   V.state = 'listening'; renderVoice();
   try {
@@ -1000,12 +1001,70 @@ async function listen() {
       orb.style.transform = `scale(${1 + Math.min(.18, rms * 3)})`;
       if (loud) { if (!l.spoke) vlog('speech', rms.toFixed(3)); l.spoke = true; l.lastLoud = now; if (l.seg) l.seg.spoke = true; }
       // a natural pause: send what's been said so far and keep listening
-      if (l.seg?.spoke && now - l.lastLoud > CUT_QUIET && now - l.seg.started > MIN_PIECE) { vlog('piece'); l.cut(); startSeg(); }
-      if (l.spoke && now - l.lastLoud > TURN_QUIET) { vlog('end', 'quiet'); stopListening(false); }
+      const live = l.flux && !l.flux.broken;
+      if (!live && l.seg?.spoke && now - l.lastLoud > CUT_QUIET && now - l.seg.started > MIN_PIECE) { vlog('piece'); l.cut(); startSeg(); }
+      if (l.spoke && now - l.lastLoud > (live ? 10000 : TURN_QUIET)) { vlog('end', 'quiet'); stopListening(false); }
       if (!l.spoke && t > 30000) { vlog('end', 'no speech'); stopListening(false); }
       if (t > 600000) stopListening(false);
     }, 100);
   } catch { /* no level meter: tap the orb to finish */ l.spoke = true; if (l.seg) l.seg.spoke = true; }
+}
+// Live speech recognition (Deepgram Flux, through the worker). The mic is resampled to 16 kHz PCM and
+// streamed; words come back as they're said, and Flux judges when a thought is finished, not just paused.
+// If it fails, the turn falls back to the recorder + transcription above.
+function startFlux(l, stream) {
+  const ctx = V.ctx; if (!ctx) return null;
+  const u = new URL(withKey(`${API}/listen`), location.href); u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(u); ws.binaryType = 'arraybuffer';
+  const fx = { ws, done: [], cur: '', heard: false, broken: false, queue: [], opened: 0 };
+  const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain();
+  mute.gain.value = 0; src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+  const ratio = ctx.sampleRate / 16000;
+  proc.onaudioprocess = ev => {
+    const x = ev.inputBuffer.getChannelData(0), n = Math.floor(x.length / ratio), out = new Int16Array(n);
+    for (let i = 0; i < n; i++) { const v = x[Math.floor(i * ratio)]; out[i] = Math.max(-1, Math.min(1, v)) * 0x7fff; }
+    if (ws.readyState === 1) { while (fx.queue.length) ws.send(fx.queue.shift()); ws.send(out.buffer); }
+    else if (ws.readyState === 0 && fx.queue.length < 100) fx.queue.push(out.buffer); // keep the first words while it connects
+  };
+  const text = () => [...fx.done, fx.cur].join(' ').replace(/\s+/g, ' ').trim();
+  const show = () => { const t = text(); if (t && L === l) { V.heard = t; $('vlast').innerHTML = `<div class="me">“${esc(t)}”</div>`; } };
+  let endTimer = null, flushed = null;
+  setTimeout(() => { if (ws.readyState === 0) { vlog('live-slow'); fx.broken = true; try { ws.close(); } catch {} } }, 3000);
+  ws.onopen = () => { fx.opened = Date.now(); vlog('live-open', Date.now() - l.started + 'ms'); };
+  ws.onmessage = ev => {
+    if (typeof ev.data !== 'string') return;
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.type === 'Error') { vlog('live-error', m.description || m.code); fx.broken = !fx.heard; return; }
+    if (m.type !== 'TurnInfo') return;
+    if (m.event === 'StartOfTurn' || m.event === 'Update' || m.event === 'TurnResumed') {
+      if (fx.ended !== undefined && (m.turn_index ?? 0) <= fx.ended) return; // a late update for the turn that just ended
+      if (m.transcript) { fx.cur = m.transcript; fx.heard = true; l.spoke = true; l.lastLoud = Date.now(); if (l.seg) l.seg.spoke = true; }
+      if (endTimer && (m.transcript || m.event === 'StartOfTurn')) { clearTimeout(endTimer); endTimer = null; vlog('live-resumed'); }
+      show();
+    }
+    if (m.event === 'EndOfTurn') {
+      fx.ended = m.turn_index ?? 0;
+      if (m.transcript) { fx.done.push(m.transcript); fx.heard = true; }
+      fx.cur = ''; show();
+      flushed?.();
+      // a brief grace, in case they carry on: then their turn is over
+      if (L === l && !endTimer) endTimer = setTimeout(() => { endTimer = null; if (L === l) { vlog('end', 'live ' + (m.end_of_turn_confidence || 0).toFixed(2)); stopListening(false); } }, 350);
+    }
+  };
+  ws.onerror = () => { vlog('live-fail'); if (!fx.heard) fx.broken = true; };
+  ws.onclose = ev => { vlog('live-close', ev.code); flushed?.(); if (!fx.heard && L === l) fx.broken = true; };
+  const stopAudio = () => { try { proc.onaudioprocess = null; src.disconnect(); proc.disconnect(); mute.disconnect(); } catch {} };
+  fx.close = () => { stopAudio(); clearTimeout(endTimer); try { ws.readyState === 1 && ws.send(JSON.stringify({ type: 'CloseStream' })); ws.close(); } catch {} };
+  // Tapped to finish mid-thought: ask Flux for its last words (up to ~0.8 s), then hand over the text.
+  fx.finish = () => new Promise(res => {
+    stopAudio(); clearTimeout(endTimer);
+    if (fx.cur === '' || ws.readyState !== 1) { try { ws.close(); } catch {} return res(text()); }
+    const t = setTimeout(done, 800);
+    function done() { clearTimeout(t); flushed = null; try { ws.close(); } catch {} res(text()); }
+    flushed = done;
+    try { ws.send(JSON.stringify({ type: 'CloseStream' })); } catch { done(); }
+  });
+  return fx;
 }
 function stopListening(discard) {
   if (!L) return;
@@ -1017,7 +1076,18 @@ function stopListening(discard) {
   if (!discard && l.seg && Date.now() - l.seg.started > 800) l.seg.spoke = true;
   if (!discard) blip(false);
   vlog(discard ? 'mic-cancel' : 'mic-close', Math.round((Date.now() - l.started) / 100) / 10 + 's');
-  l.cut();
+  const fx = l.flux;
+  if (fx && !discard && !fx.broken && fx.heard) {
+    // Live words: finish them off, and upload the recording in the background under a name chosen here.
+    const seg = l.seg; l.seg = null;
+    if (seg?.rec.state === 'recording') seg.rec.stop();
+    const name = (Date.now().toString(36) + Math.random().toString(36).slice(2, 10)).slice(0, 20);
+    const ext = { 'audio/mp4': 'm4a', 'audio/webm': 'webm', 'audio/ogg': 'ogg' }[((seg?.rec.mimeType || l.type || 'audio/mp4').split(';')[0])] || 'm4a';
+    seg?.done.then(() => fetchJSON(`${API}/hear?store=1&name=${name}`, new Blob(seg.chunks, { type: (seg.rec.mimeType || l.type || 'audio/mp4').split(';')[0] }))).catch(() => {});
+    l.pieces = [fx.finish().then(text => text ? { text, file: name + '.' + ext } : null)];
+    // if the live words came back empty after all, fall back to transcribing the recording
+    l.pieces[0] = l.pieces[0].then(r => r || (seg ? seg.done.then(() => fetchJSON(`${API}/hear`, new Blob(seg.chunks, { type: (seg.rec.mimeType || l.type || 'audio/mp4').split(';')[0] })).then(x => x.json())).catch(() => ({ text: '' })) : { text: '' }));
+  } else { fx?.close(); l.cut(); }
   Promise.all(l.pieces).finally(() => l.stream.getTracks().forEach(t => t.stop()));
   if (!discard) { V.state = 'thinking'; renderVoice(); onHeard(l); }
 }

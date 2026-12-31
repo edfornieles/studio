@@ -725,10 +725,21 @@ async function journal(req, env, path, L, url) {
     if (parts[0] === 'hear' && req.method === 'POST') {
       // One piece of a spoken turn, sent at a pause while they are still talking.
       const { buf, ext } = await audioIn(req);
-      const file = `${newId()}.${ext}`;
+      const want = url.searchParams.get('name') || ''; // the phone may name it, so it can refer to it before the upload finishes
+      const file = `${/^[a-z0-9]{8,24}$/.test(want) ? want : newId()}.${ext}`;
       await env.FILES.put(base + 'a/' + file, buf);
-      const text = buf.byteLength > 2000 ? await transcribe(env, buf) : '';
+      const text = url.searchParams.get('store') ? '' : buf.byteLength > 2000 ? await transcribe(env, buf) : '';
       return json({ file, text });
+    }
+    if (parts[0] === 'listen' && (req.headers.get('upgrade') || '').toLowerCase() === 'websocket') {
+      // Live speech recognition with end-of-turn detection: the phone streams 16 kHz PCM,
+      // Flux sends back the words as they're said and says when a thought is finished.
+      if (!env.AI) return json({ error: 'Transcription is not switched on.' }, 503);
+      const q = url.searchParams;
+      return env.AI.run('@cf/deepgram/flux', {
+        encoding: 'linear16', sample_rate: '16000',
+        eot_threshold: q.get('eot') || '0.8', eot_timeout_ms: q.get('timeout') || '6000',
+      }, { websocket: true });
     }
     if (parts[0] === 'tts' && req.method === 'GET') { // streamed, so an <audio> element can start playing as it arrives
       const text = (url.searchParams.get('text') || '').trim();
