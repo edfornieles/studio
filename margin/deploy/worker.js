@@ -300,11 +300,11 @@ function b64(buf) {
   return btoa(s);
 }
 
-async function transcribe(env, buf) {
+async function transcribe(env, buf, names = '') {
   if (!env.AI) throw err('Transcription is not switched on.', 503);
   const r = await env.AI.run('@cf/openai/whisper-large-v3-turbo', {
     audio: b64(buf), task: 'transcribe', language: 'en', vad_filter: true,
-    initial_prompt: 'A spoken journal entry. Names that may come up: Jabber, Claude, Mother, Rachel Cusk, Coventry, Piaget, Kegan.',
+    initial_prompt: 'A spoken journal entry. Names that may come up: Jabber, Claude, Mother, Rachel Cusk, Coventry, Piaget, Kegan' + (names ? ', ' + names : '') + '.',
   });
   return (r?.text || '').trim();
 }
@@ -331,7 +331,8 @@ async function loadEntry(env, L, id, create) {
     const source = create.source ? await resolveSource(env, L, create.source) : null;
     if (create.source && !source) throw err('Unknown source.', 400);
     if (source && create.part) source.part = String(create.part).slice(0, 200);
-    return { id: newId(), kind, source, date: new Date().toISOString(), title: '', turns: [], keepers: [] };
+    const about = !source && create.about === 'journal' ? { about: 'journal', title: 'Your journal' } : {};
+    return { id: newId(), kind, source, date: new Date().toISOString(), title: '', turns: [], keepers: [], ...about };
   }
   if (!/^[a-z0-9]+$/.test(id || '')) throw err('bad entry', 400);
   const e = await env.FILES.get(`library/_journal/${L}/e/${id}.json`, 'json');
@@ -426,28 +427,165 @@ async function indexArchive(env, L, entries) {
   await env.FILES.put(`library/_journal/${L}/archive-vec.json`, JSON.stringify(pieces.map((p, i) => [p.e, f32(vecs[i])])));
   return pieces.length;
 }
-async function diaryRefs(env, L, text, n = 4) {
-  const [arch, vec] = await Promise.all([env.FILES.get(`library/_journal/${L}/archive.json`, 'json'), env.FILES.get(`library/_journal/${L}/archive-vec.json`, 'json')]);
-  if (!arch?.entries?.length || !vec?.length || !String(text).trim()) return '';
+const archCache = {};
+async function loadArchive(env, L) {
+  const arch = await env.FILES.get(`library/_journal/${L}/archive.json`, 'json');
+  if (!arch?.entries?.length) return null;
+  if (archCache[L]?.at !== arch.at) {
+    const vec = (await env.FILES.get(`library/_journal/${L}/archive-vec.json`, 'json')) || [];
+    archCache[L] = { at: arch.at, arch, vec: vec.map(([ei, s]) => [ei, unf32(s)]) };
+  }
+  return archCache[L];
+}
+// The newest entries at the top of the Diary (it is written newest first), whatever they're about.
+async function diaryRecent(env, L, n = 3) {
+  const a = await loadArchive(env, L);
+  return a ? a.arch.entries.slice(0, n).map(e => `[${e.date} · ${e.label}]\n${e.text.slice(0, 2500)}`).join('\n\n') : '';
+}
+async function diaryRefs(env, L, text, n = 4, min = 0.55, skip = 0) {
+  const a = await loadArchive(env, L);
+  if (!a?.vec.length || !String(text).trim()) return '';
+  const { arch, vec } = a;
   const [q] = await embed(env, [String(text).slice(0, 2000)]);
   const best = new Map();
-  for (const [ei, s] of vec) { const v = unf32(s); let d = 0; for (let i = 0; i < v.length; i++) d += v[i] * q[i]; if (d > (best.get(ei) || 0)) best.set(ei, d); }
-  return [...best].sort((a, b) => b[1] - a[1]).slice(0, n).filter(([, d]) => d > 0.55)
+  for (const [ei, v] of vec) { if (ei < skip) continue; let d = 0; for (let i = 0; i < v.length; i++) d += v[i] * q[i]; if (d > (best.get(ei) || 0)) best.set(ei, d); }
+  return [...best].sort((a, b) => b[1] - a[1]).slice(0, n).filter(([, d]) => d > min)
     .map(([ei]) => arch.entries[ei]).map(e => `[${e.date} · ${e.label}]\n${e.text.slice(0, 1800)}`).join('\n\n');
 }
-async function diaryRefsWords(env, L, text, n = 4) {
-  const arch = await env.FILES.get(`library/_journal/${L}/archive.json`, 'json');
-  if (!arch?.entries?.length) return '';
-  const q = new Map(); for (const w of words(text)) q.set(w, (q.get(w) || 0) + 1);
-  if (!q.size) return '';
-  const df = new Map(); for (const e of arch.entries) for (const w of new Set(words(e.text))) df.set(w, (df.get(w) || 0) + 1);
-  const N = arch.entries.length;
-  const scored = arch.entries.map(e => {
-    const seen = new Set(words(e.text)); let sc = 0;
-    for (const [w, c] of q) if (seen.has(w)) sc += Math.min(c, 3) * Math.log(N / (df.get(w) || 1));
-    return { e, sc: sc / Math.sqrt(1 + seen.size / 200) };
-  }).filter(x => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, n);
-  return scored.map(({ e }) => `[${e.date} · ${e.label}]\n${e.text.slice(0, 1800)}`).join('\n\n');
+// ---------- threads, experiments, people ----------
+// One small record of their life as the journal sees it, updated from each diary entry (in Jabber or
+// written by hand in the Diary) and from conversations about the journal.
+//  threads: unresolved matters that keep coming back (the Mother text, a decision, a worry)
+//  experiments: small concrete changes they chose to try, with check-ins and a review
+//  people: people, projects and places, with what has been said about them
+const LIFE_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['threads', 'experiments', 'people'],
+  properties: {
+    threads: { type: 'array', description: 'Unresolved matters in this text: new ones, or ones already open that it moves on. Only things that matter beyond today. Use an existing title exactly when it is the same thread.', items: { type: 'object', additionalProperties: false, required: ['title', 'status', 'note'], properties: {
+      title: { type: 'string', description: '2-6 words, e.g. "Writing the Mother text".' },
+      status: { type: 'string', enum: ['open', 'moved', 'stalled', 'resolved'] },
+      note: { type: 'string', description: 'One sentence on where it stands now, in plain words.' } } } },
+    experiments: { type: 'array', description: 'Small experiments: one they clearly agreed to try (start), or what this text says about one already running (checkin), or their decision after trying it (keep/adjust/drop). Never invent one they did not choose.', items: { type: 'object', additionalProperties: false, required: ['title', 'action', 'plan', 'did', 'note'], properties: {
+      title: { type: 'string', description: 'Short name; an existing title exactly when it is the same experiment.' },
+      action: { type: 'string', enum: ['start', 'checkin', 'keep', 'adjust', 'drop'] },
+      plan: { type: 'string', description: 'For start or adjust: the concrete thing, e.g. "First hour of the day on the Mother text, before any coding". Otherwise empty.' },
+      did: { type: 'string', enum: ['yes', 'partly', 'no', ''], description: 'For a checkin: did it happen.' },
+      note: { type: 'string', description: 'One sentence.' } } } },
+    people: { type: 'array', description: 'People, projects and places that matter in this text (not passing mentions), with one line on what is said about them.', items: { type: 'object', additionalProperties: false, required: ['name', 'kind', 'note'], properties: {
+      name: { type: 'string', description: 'As they would write it; an existing name exactly when it is the same.' },
+      kind: { type: 'string', enum: ['person', 'project', 'place'] },
+      note: { type: 'string' } } } },
+  },
+};
+const lifeKey = L => `library/_journal/${L}/life.json`;
+async function getLife(env, L) { return (await env.FILES.get(lifeKey(L), 'json')) || { threads: [], experiments: [], people: [] }; }
+function lifeSummary(life, full = false) {
+  const open = life.threads.filter(t => t.status !== 'resolved');
+  const exp = life.experiments.filter(x => x.status === 'active' || full);
+  const lines = [];
+  if (open.length) lines.push('Open threads:\n' + open.map(t => `- ${t.title} (${t.status}, since ${t.opened}): ${t.history.at(-1)?.note || ''}${full ? '\n  ' + t.history.slice(-5).map(h => `${h.date}: ${h.note}`).join('\n  ') : ''}`).join('\n'));
+  if (full) { const done = life.threads.filter(t => t.status === 'resolved').slice(-10); if (done.length) lines.push('Resolved threads:\n' + done.map(t => `- ${t.title} (resolved ${t.history.at(-1)?.date})`).join('\n')); }
+  if (exp.length) lines.push('Experiments:\n' + exp.map(x => `- ${x.title} [${x.status}, since ${x.started}]: ${x.plan}${x.checkins.length ? ' · check-ins: ' + x.checkins.slice(-6).map(c => `${c.date} ${c.did || '?'}${c.note ? ' (' + c.note + ')' : ''}`).join('; ') : ' · no check-ins yet'}${x.review ? ' · review: ' + x.review : ''}`).join('\n'));
+  const ppl = life.people.slice().sort((a, b) => b.notes.length - a.notes.length).slice(0, full ? 40 : 15);
+  if (ppl.length) lines.push('People and projects:\n' + ppl.map(p => `- ${p.name} (${p.kind}): ${p.notes.slice(full ? -3 : -1).map(n => `${n.date}: ${n.note}`).join(' / ')}`).join('\n'));
+  return lines.join('\n\n');
+}
+async function updateLife(env, L, text, date, where) {
+  if (!String(text).trim()) return null;
+  const life = await getLife(env, L);
+  const data = await claude(env, { model: FAST_MODEL, max_tokens: 2500, output_config: { effort: 'low', ...jsonOut(LIFE_SCHEMA) },
+    system: 'You keep a small record from someone\'s diary: open threads, the small experiments they are trying, and the people and projects in their life. Read the text and report only what it adds or changes. Be sparing: most entries add 0-2 threads and a few people. Use existing titles and names exactly when the same thing comes up again. Plain, neutral wording; no judgement, no therapy-speak.',
+    messages: [{ role: 'user', content: `What is recorded so far:\n${lifeSummary(life) || '(nothing yet)'}\n\nNew text (${where}, ${date}):\n${String(text).slice(0, 30000)}` }] });
+  const out = JSON.parse(textOf(data));
+  const same = (a, b) => a.toLowerCase().trim() === b.toLowerCase().trim();
+  for (const t of out.threads || []) {
+    let th = life.threads.find(x => same(x.title, t.title));
+    if (!th) { if (t.status === 'resolved') continue; th = { id: newId(), title: t.title, opened: date, status: 'open', history: [] }; life.threads.push(th); }
+    th.status = t.status === 'moved' ? 'open' : t.status; th.history.push({ date, note: t.note, where });
+    th.history = th.history.slice(-30);
+  }
+  for (const x of out.experiments || []) {
+    let ex = life.experiments.find(e => same(e.title, x.title));
+    if (!ex) { if (x.action !== 'start') continue; ex = { id: newId(), title: x.title, plan: x.plan, started: date, status: 'active', checkins: [], review: '' }; life.experiments.push(ex); continue; }
+    if (x.action === 'checkin') ex.checkins.push({ date, did: x.did, note: x.note, where });
+    if (x.action === 'adjust') { ex.plan = x.plan || ex.plan; ex.review = x.note; ex.checkins.push({ date, did: '', note: 'Adjusted: ' + x.note, where }); }
+    if (x.action === 'keep' || x.action === 'drop') { ex.status = x.action === 'keep' ? 'kept' : 'dropped'; ex.review = x.note; ex.ended = date; }
+    ex.checkins = ex.checkins.slice(-40);
+  }
+  for (const p of out.people || []) {
+    let pp = life.people.find(x => same(x.name, p.name));
+    if (!pp) { pp = { name: p.name, kind: p.kind, notes: [] }; life.people.push(pp); }
+    pp.notes.push({ date, note: p.note, where }); pp.notes = pp.notes.slice(-40);
+  }
+  life.updated = Date.now();
+  await env.FILES.put(lifeKey(L), JSON.stringify(life));
+  return life;
+}
+
+// ---------- the Sunday letter ----------
+// Written once a week (Sunday) from the week's journal, diary, notes, recall and the record above.
+const lastSunday = (d = new Date()) => { const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); x.setUTCDate(x.getUTCDate() - x.getUTCDay()); return x.toISOString().slice(0, 10); };
+async function writeLetter(env, L, week) {
+  const base = `library/_journal/${L}/`;
+  const end = Date.parse(week + 'T23:59:59Z'), start = end - 7 * 86400000;
+  const idx = (await env.FILES.get(base + 'index.json', 'json')) || [];
+  const inWeek = idx.filter(x => { const t = Date.parse(x.date); return t > start && t <= end || (x.updated > start && x.updated <= end); });
+  const parts = [];
+  for (const x of inWeek.slice(0, 20)) {
+    const e = await env.FILES.get(base + 'e/' + x.id + '.json', 'json'); if (!e) continue;
+    const said = e.turns.filter(t => t.role === 'me').map(t => t.text).join(' ').slice(0, 6000);
+    parts.push(`[${x.date.slice(0, 10)} · ${x.kind || 'journal'}${x.source ? ' on ' + x.source.title + (x.source.part ? ', ' + x.source.part : '') : ''} · ${x.title}]\n${said}`);
+  }
+  const a = await loadArchive(env, L);
+  const diary = (a?.arch.entries || []).filter(e => e.date.length === 10 && Date.parse(e.date) > start && Date.parse(e.date) <= end).map(e => `[${e.date} · Diary, by hand]\n${e.text.slice(0, 5000)}`);
+  const cards = (await env.FILES.get(base + 'cards.json', 'json')) || [];
+  const recall = cards.flatMap(c => (c.history || []).filter(h => h.at > start && h.at <= end).map(h => `${c.source ? c.source + ': ' : ''}${c.title || c.cue} — ${['not yet', 'a fragment', 'nearly', 'got it'][h.score]}`));
+  const life = await getLife(env, L);
+  if (!parts.length && !diary.length && !recall.length) return null;
+  const data = await claude(env, { max_tokens: 3000, output_config: { effort: 'medium' },
+    system: `You write a short weekly letter to someone about their own week, from their journal, their handwritten diary, their reading notes and their memory practice. It is read aloud on a Sunday walk, so write flowing prose, no headings or lists, 350-550 words, addressed to them as "you", warm but never gushing, honest, specific, with dates. Cover: what the week was about in their own words; which threads moved and which stalled; how any experiment went (plainly: what happened, what seemed to help); what they read and what stayed with them in recall; and one or two connections between their life and their reading that they may not have made themselves. End with one gentle question or suggestion for the week ahead, which may be a small experiment if one suggests itself. No therapy-speak, no praise inflation. Plain text.`,
+    messages: [{ role: 'user', content: `The week ending Sunday ${week}.\n\nThe record (threads, experiments, people):\n${lifeSummary(life, true) || '(empty)'}\n\nJabber entries this week:\n${parts.join('\n\n') || '(none)'}\n\nDiary entries written by hand this week:\n${diary.join('\n\n') || '(none)'}\n\nRecall practice this week:\n${recall.join('\n') || '(none)'}` }] });
+  const letter = { week, at: Date.now(), text: textOf(data).trim() };
+  const all = (await env.FILES.get(base + 'letters.json', 'json')) || [];
+  await env.FILES.put(base + 'letters.json', JSON.stringify([letter, ...all.filter(x => x.week !== week)].slice(0, 104)));
+  return letter;
+}
+
+// ---------- paragraphs for the Diary ----------
+// A spoken entry arrives as one long run. Split it into paragraphs WITHOUT changing a word: only the
+// places between sentences are chosen (by Claude if available, otherwise by a simple rule), and the
+// result is checked to be the same text.
+function sentencesOf(text) {
+  const t = String(text).replace(/\s+/g, ' ').trim(), out = [];
+  let last = 0; const re = /[.!?…]+["”’)]*\s+(?=["“‘(]?[A-Z0-9])/g; let m;
+  while ((m = re.exec(t))) { out.push(t.slice(last, m.index + m[0].length).trim()); last = m.index + m[0].length; }
+  if (last < t.length) out.push(t.slice(last).trim());
+  return out.filter(Boolean);
+}
+const TURNS = /^(so|and then|but|it'?s funny|i guess|anyway|although|okay|ok|well|also|now|then|maybe|i think|i don'?t know|actually|still|meanwhile|on the other hand|in a way|what i|the other|another|yesterday|today|tomorrow|this morning|last night)\b/i;
+function ruleBreaks(ss) {
+  const b = [0]; let len = 0, n = 0;
+  ss.forEach((x, i) => {
+    if (i && ((n >= 3 && len >= 350 && TURNS.test(x)) || len >= 750)) { b.push(i); len = 0; n = 0; }
+    len += x.length; n++;
+  });
+  return b;
+}
+const PARA_SCHEMA = { type: 'object', additionalProperties: false, required: ['starts'], properties: { starts: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the sentences that begin a new paragraph (0 is always first).' } } };
+async function paragraphs(env, text) {
+  const ss = sentencesOf(text);
+  if (ss.length < 4) return { paras: [ss.join(' ')], byClaude: true };
+  let starts = null;
+  try {
+    const data = await claude(env, { model: FAST_MODEL, max_tokens: 600, output_config: { effort: 'low', ...jsonOut(PARA_SCHEMA) },
+      system: 'You divide a spoken diary entry (a speech transcript) into paragraphs, the way a careful editor would for a diary: a new paragraph where the subject or train of thought turns, usually every 3 to 8 sentences. You only choose where paragraphs start; you never change, add or remove words.',
+      messages: [{ role: 'user', content: ss.map((x, i) => `[${i}] ${x}`).join('\n') }] });
+    starts = JSON.parse(textOf(data)).starts;
+  } catch { /* no Claude: use the rule */ }
+  starts = [...new Set([0, ...(starts || ruleBreaks(ss))].filter(i => Number.isInteger(i) && i >= 0 && i < ss.length))].sort((a, b) => a - b);
+  const paras = starts.map((st, k) => ss.slice(st, starts[k + 1] ?? ss.length).join(' '));
+  const same = paras.join(' ').replace(/\s+/g, ' ') === String(text).replace(/\s+/g, ' ').trim();
+  return { paras: same ? paras : [String(text).replace(/\s+/g, ' ').trim()], byClaude: !!starts };
 }
 
 async function journalReply(env, L, e) {
@@ -456,7 +594,8 @@ async function journalReply(env, L, e) {
   const own = await ownSources(env, L), lib = ((await env.FILES.get('library/index.json', 'json')) || { books: [] }).books;
   const texts = [...own.map(x => `- ${x.title}${x.author ? ' by ' + x.author : ''}${x.chapters?.length ? ': ' + x.chapters.map(c => c.title).join('; ') : ''}`), ...lib.map(b => `- ${b.title}${b.author ? ' by ' + b.author : ''} (audiobook)`)].join('\n');
   const known = e.keepers.filter(k => k.status !== 'suggested').map(k => `- (${k.status}) ${k.text}`).join('\n');
-  const refs = (e.kind || 'journal') === 'journal' ? await diaryRefs(env, L, e.turns.filter(t => t.role === 'me').map(t => t.text).join(' ')).catch(() => '') : '';
+  const isJ = (e.kind || 'journal') === 'journal';
+  const [recentDiary, refs] = isJ ? await Promise.all([diaryRecent(env, L).catch(() => ''), diaryRefs(env, L, e.turns.filter(t => t.role === 'me').map(t => t.text).join(' '), 4, 0.55, 3).catch(() => '')]) : ['', ''];
   const convo = e.turns.map(t => ({ role: t.role === 'claude' ? 'assistant' : 'user', content: t.text || '(silence)' }));
   // The API needs alternating turns starting with the user; merge any runs.
   const msgs = [];
@@ -475,6 +614,7 @@ Today is ${new Date().toISOString().slice(0, 10)}.${e.kind === 'notes' ? `
 
 These are NOT journal entries: they are notes on a text${e.source ? ` (${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}${e.source.part ? ', ' + e.source.part : ''})` : ''}. Reply in one or two sentences: point to something that seems unclear, thin or missing from their account, or ask what they made of one part. Return no keepers (they will chunk the notes into parts instead). The title should name the section of the text (1-4 words).` : ''}` },
       { type: 'text', text: `Their texts (for "about"):\n${texts || '(none)'}\n\nRecent entries:\n${recent || '(none yet)'}\n\nKeepers already decided in this entry:\n${known || '(none)'}` },
+      ...(recentDiary ? [{ type: 'text', text: `Their latest entries in their diary (a Google Doc they also write in by hand; these may be from the last few days, and they will assume you know them). Use them as you would a friend's memory of recent conversations: pick up threads where relevant, but don't recap them.\n\n${recentDiary}` }] : []),
       ...(refs ? [{ type: 'text', text: `Older entries from their diary (their Google Doc, kept since 2015), chosen because they share words with today's entry. For reference only: if one genuinely connects (the same pattern, person or worry returning), you may mention it briefly with its date, e.g. "In March 2019 you wrote something close to this". Never quote private details they did not raise today, and do not force a link.\n\n${refs}` }] : []),
     ],
     messages: msgs,
@@ -670,12 +810,27 @@ async function claudeStream(env, body, onText) {
 }
 async function talkRequest(env, L, e, mode) {
   let ctx = '';
-  if (e.source) {
+  const aboutJournal = e.about === 'journal';
+  if (aboutJournal) {
+    const base = `library/_journal/${L}/`;
+    const idx = (await env.FILES.get(base + 'index.json', 'json')) || [];
+    const js = idx.filter(x => (x.kind || 'journal') === 'journal').slice(0, 12), texts = [];
+    for (const x of js) { const j = await env.FILES.get(base + 'e/' + x.id + '.json', 'json'); if (j) texts.push(`[${x.date.slice(0, 10)} · ${x.title}]\n${j.turns.filter(t => t.role === 'me').map(t => t.text).join(' ').slice(0, 6000)}`); }
+    const life = await getLife(env, L);
+    const notes = idx.filter(x => x.kind === 'notes').slice(0, 15).map(x => `${x.date.slice(0, 10)}: ${x.source?.title || ''}${x.source?.part ? ' — ' + x.source.part : ''}`).join('\n');
+    ctx = `The record kept from their journal and diary:\n${lifeSummary(life, true) || '(nothing recorded yet)'}\n\nTheir recent Jabber journal entries:\n${texts.join('\n\n') || '(none)'}\n\nTheir latest handwritten diary entries:\n${await diaryRecent(env, L, 6).catch(() => '') || '(none)'}\n\nWhat they have been reading (notes):\n${notes || '(none)'}`;
+  } else if (e.source) {
     ctx = `They want to talk about ${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}.\n\n${e.source.part ? 'In particular: ' + e.source.part + '.\n' : ''}Their notes on it:\n${(await notesOn(env, L, e.source.id, e.id, e.source.part)) || '(no notes yet)'}\n\n${await sourceContext(env, L, e.source, 100000)}`;
   } else {
     const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
     const cards = (await env.FILES.get(`library/_journal/${L}/cards.json`, 'json')) || [];
     ctx = `Recent journal entries and notes:\n${idx.filter(x => x.id !== e.id).slice(0, 15).map(x => `${x.date.slice(0, 10)} [${x.kind || 'journal'}${x.source ? ': ' + x.source.title : ''}] ${x.title}: ${x.preview}`).join('\n') || '(none)'}\n\nThings they have chosen to remember:\n${cards.slice(0, 40).map(c => `- ${c.source ? c.source + ': ' : ''}${c.text}`).join('\n') || '(none)'}`;
+  }
+  const lastSaid = e.turns.filter(t => t.role === 'me').slice(-2).map(t => t.text).join(' ');
+  let diary = '';
+  if (mode !== 'test') {
+    const [rec, refs] = await Promise.all([e.source || aboutJournal ? '' : diaryRecent(env, L).catch(() => ''), diaryRefs(env, L, lastSaid, aboutJournal ? 6 : e.source ? 2 : 3, aboutJournal ? 0.5 : e.source ? 0.62 : 0.55, aboutJournal ? 6 : e.source ? 0 : 3).catch(() => '')]);
+    diary = [rec && `Their latest diary entries (a Google Doc they also write in by hand):\n${rec}`, refs && `Older diary entries that relate to what they just said:\n${refs}`].filter(Boolean).join('\n\n');
   }
   const msgs = [];
   for (const t of e.turns) { const role = t.role === 'claude' ? 'assistant' : 'user'; if (msgs.length && msgs.at(-1).role === role) msgs.at(-1).content += '\n\n' + (t.text || ''); else msgs.push({ role, content: t.text || '(silence)' }); }
@@ -687,12 +842,13 @@ async function talkRequest(env, L, e, mode) {
     system: [
       { type: 'text', text: `You are a spoken conversation partner in Jabber Journal. Everything you write is read aloud, so write the way people talk: no lists, no markdown, no headings, no parenthetical asides. Their words reach you through speech recognition, so forgive slips.
 
-${mode === 'test' ? 'They asked you to test them. Ask one open question at a time about a core idea in the material below. Keep test turns under 50 words.' : 'Talk like two intellectuals who have both read the same book, over a long dinner. You have read it closely and have your own views. When they raise a point, engage with it properly: say what Cusk actually does with it (paraphrase or briefly quote the passage), what you make of it, where it is strong or slippery, and connect it to other parts of the book, to their notes, or to other writers and ideas where that helps. Offer your own reading, and disagree when you do. Usually 80-160 words a turn, in flowing spoken sentences. You do not have to end with a question; when you do, make it a real one you are curious about, not a quiz. If they ask you to test them, switch to one open question at a time about a core idea.'}
+${aboutJournal ? `They want to talk about their own journal: the patterns, themes and habits across their entries (in Jabber and in the diary they write by hand, kept since 2015), and how to build better ones. Talk like a perceptive friend who has read all of it closely and remembers. Ground what you say in their own words with dates ("On the 29th you said…", "Back in March 2019 you wrote…"), so it stays honest; notice what recurs, what has changed over time, and what they might not see themselves. They have asked for help here, so you may suggest things, but never lecture and never use therapy-speak. When a pattern is clear and they want to change it, help them design one small, concrete experiment (one thing, a specific when, easy to check, e.g. "the first hour of the day on the Mother text, before any coding"), agree on it in their words, and say you'll check in on it. If an experiment is running, ask how it is going and help them review it honestly after a week or two: keep it, adjust it or drop it. Usually 60-140 words a turn, flowing spoken sentences; one question at most. Private material: use what bears on what they are asking, and don't bring up painful details they haven't raised.` : mode === 'test' ? 'They asked you to test them. Ask one open question at a time about a core idea in the material below. Keep test turns under 50 words.' : 'Talk like two intellectuals who have both read the same book, over a long dinner. You have read it closely and have your own views. When they raise a point, engage with it properly: say what Cusk actually does with it (paraphrase or briefly quote the passage), what you make of it, where it is strong or slippery, and connect it to other parts of the book, to their notes, or to other writers and ideas where that helps. Offer your own reading, and disagree when you do. Usually 80-160 words a turn, in flowing spoken sentences. You do not have to end with a question; when you do, make it a real one you are curious about, not a quiz. If they ask you to test them, switch to one open question at a time about a core idea.'}
 
 When they answer a recall question, this is not an exam and nobody is being marked. What matters is the core idea, in their own words. If they have the gist, say so plainly ("Yes, that's it") and move on or go deeper; do not say "close", do not correct their wording, and do not swap their phrasing for the notes' phrasing. Only if they miss the core idea, give it back in one plain sentence. Details they remember from the book that are not in the notes are welcome: take them as theirs, don't flag them as unverified.
 
 Keep clear what you think versus what the source says, but don't police their memory.` },
       { type: 'text', text: ctx.slice(0, 200000), cache_control: { type: 'ephemeral' } },
+      ...(diary ? [{ type: 'text', text: `From their own diary, for context. It is private: bring something up only when it genuinely bears on the conversation (for example a book idea that touches their life), mention when they wrote it, and never raise sensitive details they haven't brought up themselves.\n\n${diary.slice(0, 20000)}` }] : []),
     ],
     messages: msgs,
   };
@@ -798,7 +954,8 @@ async function audioIn(req) {
   return { buf, ext };
 }
 
-async function journal(req, env, path, L, url) {
+async function journal(req, env, path, L, url, ctx) {
+  const later = p => { const q = Promise.resolve(p).catch(() => {}); ctx?.waitUntil ? ctx.waitUntil(q) : null; return q; };
   const parts = path.split('/').slice(3); // after /library/_journal/
   const base = `library/_journal/${L}/`;
   try {
@@ -815,7 +972,8 @@ async function journal(req, env, path, L, url) {
       const want = url.searchParams.get('name') || ''; // the phone may name it, so it can refer to it before the upload finishes
       const file = `${/^[a-z0-9]{8,24}$/.test(want) ? want : newId()}.${ext}`;
       await env.FILES.put(base + 'a/' + file, buf);
-      const text = url.searchParams.get('store') ? '' : buf.byteLength > 2000 ? await transcribe(env, buf) : '';
+      const names = url.searchParams.get('store') ? '' : (await getLife(env, L)).people.slice().sort((a, b) => b.notes.length - a.notes.length).slice(0, 25).map(p => p.name).join(', ');
+      const text = url.searchParams.get('store') ? '' : buf.byteLength > 2000 ? await transcribe(env, buf, names) : '';
       return json({ file, text });
     }
     if (parts[0] === 'archive' && req.method === 'PUT') { // the whole Google Doc diary, as text
@@ -823,10 +981,25 @@ async function journal(req, env, path, L, url) {
       if (text.length > 20e6) return json({ error: 'Too large.' }, 413);
       const entries = parseArchive(text);
       const prev = await env.FILES.get(base + 'archive.txt');
+      const old = await env.FILES.get(base + 'archive.json', 'json');
       await env.FILES.put(base + 'archive.json', JSON.stringify({ at: Date.now(), chars: text.length, entries }));
+      if (old?.entries) { // entries written by hand since the last sync (or changed): add to the record of threads etc.
+        const seen = new Set(old.entries.map(e => e.label + '|' + e.text));
+        const fresh = entries.filter(e => !seen.has(e.label + '|' + e.text)).slice(0, 5);
+        if (fresh.length) later((async () => { for (const e of fresh.reverse()) await updateLife(env, L, e.text, e.date, 'Diary, written by hand'); })());
+      }
       const pieces = prev === text && await env.FILES.get(base + 'archive-vec.json') ? 'unchanged' : await indexArchive(env, L, entries);
       await env.FILES.put(base + 'archive.txt', text);
       return json({ ok: true, pieces, entries: entries.length, newest: entries[0]?.date, oldest: entries.at(-1)?.date });
+    }
+    if (parts[0] === 'life' && req.method === 'GET') return json(await getLife(env, L));
+    if (parts[0] === 'letter') {
+      const due = lastSunday(), all = (await env.FILES.get(base + 'letters.json', 'json')) || [];
+      if (req.method === 'POST') {
+        if (all[0]?.week === due && !url.searchParams.get('fresh')) return json(all[0]);
+        return json((await writeLetter(env, L, due)) || { none: true, week: due });
+      }
+      return json({ latest: all[0] || null, due, weeks: all.map(x => x.week) });
     }
     if (parts[0] === 'archive' && req.method === 'GET') {
       const a = await env.FILES.get(base + 'archive.json', 'json');
@@ -840,8 +1013,20 @@ async function journal(req, env, path, L, url) {
       const out = [];
       for (const x of rows) {
         const e = await env.FILES.get(base + 'e/' + x.id + '.json', 'json'); if (!e) continue;
-        const said = e.turns.filter(t => t.role === 'me' && t.text).map(t => t.text.trim());
-        if (said.length) out.push({ id: e.id, date: e.date, title: e.title || '', updated: x.updated, paragraphs: said, keepers: (e.keepers || []).filter(k => k.status === 'kept').map(k => k.text) });
+        const turns = e.turns.filter(t => t.role === 'me' && t.text).map(t => t.text.trim());
+        if (!turns.length) continue;
+        // paragraphs are worked out once per version of the entry, and kept
+        const h = [...turns.join('\n')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+        if (e.diaryParas?.h !== h || !e.diaryParas.byClaude) {
+          const ps = []; let byClaude = true;
+          for (const t of turns) { const p = await paragraphs(env, t); ps.push(...p.paras); byClaude &&= p.byClaude; }
+          e.diaryParas = { h, byClaude, paras: ps };
+          await env.FILES.put(base + 'e/' + e.id + '.json', JSON.stringify(e));
+        }
+        const said = e.diaryParas.paras;
+        // the Diary script recopies an entry when "updated" changes, so fold the paragraphing into it
+        const ver = [...said.join('|')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 997 + 1;
+        out.push({ id: e.id, date: e.date, title: e.title || '', updated: x.updated + ver, paragraphs: said, keepers: (e.keepers || []).filter(k => k.status === 'kept').map(k => k.text) });
       }
       return json(out.sort((a, b) => a.date.localeCompare(b.date)));
     }
@@ -942,6 +1127,11 @@ async function journal(req, env, path, L, url) {
     if (action === 'reply' && req.method === 'POST') {
       const e = await journalReply(env, L, await loadEntry(env, L, id));
       delete e.lastError;
+      const mine = e.turns.filter(t => t.role === 'me');
+      if ((e.kind || 'journal') === 'journal' && mine.length > (e.lifeAt || 0)) {
+        const fresh = mine.slice(e.lifeAt || 0).map(t => t.text).join('\n'); e.lifeAt = mine.length;
+        later(updateLife(env, L, fresh, e.date.slice(0, 10), 'Jabber diary entry'));
+      }
       await saveEntry(env, L, e);
       return json(e);
     }
@@ -984,9 +1174,9 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
       return json(e.greeting);
     }
     if (action === 'say' && req.method === 'POST') { // a typed turn in a conversation
-      const { text = '', source, part, greeting, audio = [], mode, quick } = await req.json().catch(() => ({}));
+      const { text = '', source, part, greeting, audio = [], mode, quick, about } = await req.json().catch(() => ({}));
       if (!text.trim()) return json({ error: 'Say something first.' }, 400);
-      const e = await loadEntry(env, L, id, { kind: 'talk', source, part });
+      const e = await loadEntry(env, L, id, { kind: 'talk', source, part, about });
       if (!e.turns.length && greeting) e.turns.push({ role: 'claude', text: String(greeting).slice(0, 2000) });
       e.turns.push({ role: 'me', text: text.trim().slice(0, 20000), audio: (Array.isArray(audio) ? audio : []).filter(f => /^[a-z0-9]+\.[a-z0-9]+$/.test(f)).slice(0, 60), at: Date.now() });
       if (url.searchParams.get('stream')) {
@@ -1021,6 +1211,14 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
       const say = await talkReply(env, L, e, 'talk');
       await saveEntry(env, L, e);
       return json({ say, entry: e });
+    }
+    if (action === 'wrap' && req.method === 'POST') { // a conversation about the journal ended: note what it settled
+      const e = await loadEntry(env, L, id);
+      if (e.about !== 'journal' || e.turns.length <= (e.lifeAt || 0)) return json({ ok: true });
+      const fresh = e.turns.slice(e.lifeAt || 0).map(t => (t.role === 'claude' ? 'AI: ' : 'Them: ') + t.text).join('\n');
+      e.lifeAt = e.turns.length; await saveEntry(env, L, e);
+      later(updateLife(env, L, fresh, new Date().toISOString().slice(0, 10), 'conversation about the journal'));
+      return json({ ok: true });
     }
     if (action === 'vlog' && req.method === 'POST') { // what the voice screen did, for fixing problems on the phone
       const { events = [], ua = '' } = await req.json().catch(() => ({}));
@@ -1092,7 +1290,7 @@ function serveBytes(req, body, type, cache, setCookie) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     let path = decodeURIComponent(url.pathname);
     const isInbox = path === '/library/_inbox' || path.startsWith('/library/_inbox/');
@@ -1118,7 +1316,7 @@ export default {
       if (isProgress) return progress(req, env, path, listener);
       if (isSettings) return settings(req, env, listener);
       if (isAI) return ai(req, env, path, listener, url);
-      if (isJournal) return journal(req, env, path, listener, url);
+      if (isJournal) return journal(req, env, path, listener, url, ctx);
       // Internal files (keys, inbox, progress) are never served directly.
       if (path.startsWith('/library/_')) return new Response('Not found', { status: 404 });
     }

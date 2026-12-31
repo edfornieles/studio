@@ -67,6 +67,17 @@ svg:not([fill]) { fill: currentColor; }
 .big:active { transform: scale(.96); }
 .talk .sub { font-size: 13px; color: var(--soft); margin-top: 10px; }
 .talk .sub button { color: var(--soft); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.jtalk { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; background: var(--surface); border-radius: 16px; padding: 12px 14px; margin: 14px 0 4px; box-shadow: 0 1px 0 var(--faint); }
+.jtalk .ti { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; }
+.jtalk .ti svg { width: 17px; height: 17px; }
+.jtalk b { display: block; font-size: 15px; } .jtalk small, .life small { display: block; color: var(--soft); font-size: 13px; margin-top: 2px; }
+.letter { background: var(--surface); border-radius: 16px; padding: 14px; margin-top: 10px; box-shadow: 0 1px 0 var(--faint); }
+.letter .ltext { margin: 6px 0 8px; font-family: var(--serif, Georgia, serif); line-height: 1.5; }
+.letter .lact { display: flex; gap: 14px; } .letter .lact button { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.lpara { font-family: var(--serif, Georgia, serif); line-height: 1.6; margin: 0 0 12px; }
+.life { list-style: none; padding: 0; margin: 0; } .life li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--faint); }
+.life b { font-weight: 600; font-size: 14px; } .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; flex: none; background: var(--soft); }
+.dot.open { background: #c98a6b; } .dot.stalled { background: #b9b2a8; } .dot.exp { background: var(--ink); }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 .tile { background: var(--surface); border-radius: 16px; padding: 14px; text-align: left; box-shadow: 0 1px 0 var(--faint); display: flex; flex-direction: column; gap: 4px; min-height: 104px; }
 .tile .ti { width: 34px; height: 34px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; margin-bottom: 6px; }
@@ -373,6 +384,7 @@ async function renderHome() {
   const month = d => new Date(d).toLocaleDateString([], { month: 'long', year: 'numeric' });
   const dayName = d => new Date(d).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   if (view === 'journal') {
+    html += `<div id="lifeBox"></div>`;
     const js = index.filter(x => (x.kind || 'journal') === 'journal');
     html += js.length ? byDate(js, month, row) : '<p class="empty">Nothing yet. Your first entry will appear here.</p>';
   } else {
@@ -403,6 +415,35 @@ async function renderHome() {
   body.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { view = b.dataset.view; store.set('journal-view', view); renderHome(); });
   body.querySelectorAll('.rows button').forEach(b => b.onclick = () => openEntry(b.dataset.id));
   body.querySelectorAll('[data-addnote]').forEach(b => b.onclick = () => { const it = index.find(x => x.source?.id === b.dataset.addnote); startNotes({ source: b.dataset.addnote, title: it?.source?.title }); });
+  if (view === 'journal') renderLife();
+}
+
+// The journal's memory: the Sunday letter, open threads, experiments, and a way to talk it all over.
+async function renderLife() {
+  const box = $('lifeBox'); if (!box) return;
+  const [life, lt] = await Promise.all([api('/life').catch(() => null), api('/letter').catch(() => null)]);
+  if (!$('lifeBox')) return;
+  const open = (life?.threads || []).filter(t => t.status !== 'resolved');
+  const exps = (life?.experiments || []).filter(x => x.status === 'active');
+  const letter = lt?.latest;
+  const wk = w => new Date(w + 'T12:00:00Z').toLocaleDateString([], { day: 'numeric', month: 'long' });
+  let h = `<button class="jtalk" id="jtalk"><span class="ti">${I.wave}</span><span><b>Talk about your journal</b><small>Patterns, threads, what you’re trying${exps.length ? ` · ${exps.length} experiment${exps.length > 1 ? 's' : ''} running` : ''}</small></span></button>`;
+  if (letter) h += `<div class="letter"><div class="label">Sunday letter · ${esc(wk(letter.week))}</div><p class="ltext">${esc(letter.text.split('\n')[0].slice(0, 220))}…</p><div class="lact"><button id="lread">Read</button><button id="llisten">Listen</button></div></div>`;
+  if (open.length || exps.length) {
+    h += `<div class="label" style="margin:18px 0 4px">Threads</div><ul class="life">${open.slice(0, 6).map(t => `<li><span class="dot ${t.status}"></span><span><b>${esc(t.title)}</b><small>${esc(t.history.at(-1)?.note || '')}</small></span></li>`).join('')}`;
+    h += exps.map(x => `<li><span class="dot exp"></span><span><b>Trying: ${esc(x.title)}</b><small>${esc(x.plan)}${x.checkins.length ? ' · ' + x.checkins.slice(-5).map(c => c.did === 'yes' ? '●' : c.did === 'partly' ? '◐' : c.did === 'no' ? '○' : '').join('') : ''}</small></span></li>`).join('') + '</ul>';
+  }
+  box.innerHTML = h;
+  $('jtalk').onclick = () => openVoice('talk', null, 'your journal', { start: true, about: 'journal' });
+  if (letter) {
+    $('lread').onclick = () => { openSheet(`<div class="label">Sunday letter · ${esc(wk(letter.week))}</div>${letter.text.split(/\n\s*\n/).map(p => `<p class="lpara">${esc(p)}</p>`).join('')}`); };
+    $('llisten').onclick = () => { unlockAudio(); openVoice('talk', null, 'your journal', { about: 'journal', greeting: letter.text }); V.said = letter.text; renderVoice(); say(letter.text); };
+  }
+  // On Sunday (or later, if this week's hasn't been written), write the letter once.
+  if (lt && (!letter || letter.week < lt.due) && store.get('letter-tried') !== lt.due) {
+    store.set('letter-tried', lt.due);
+    post('/letter', {}).then(r => { if (r?.text) renderLife(); }).catch(() => store.set('letter-tried', ''));
+  }
 }
 
 function unlock(msg) {
@@ -873,7 +914,7 @@ const V = { mode: 'talk', source: null, sourceTitle: '', state: 'idle', entryId:
 const orb = $('orb'), voiceOut = $('voiceOut');
 
 function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
-  Object.assign(V, { mode, source, sourceTitle, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
+  Object.assign(V, { mode, source, sourceTitle, about: opts.about || null, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
   $('voice').classList.add('open'); document.body.style.overflow = 'hidden';
   renderVoice();
   // Opened by a tap on "Talk out loud" or "Test me": start straight away, no second tap.
@@ -881,6 +922,7 @@ function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
 }
 function closeVoice() {
   vlog('close', V.state); flushLog();
+  if (V.about === 'journal' && V.entryId && V.entryId !== 'new') fetch(withKey(`${API}/e/${V.entryId}/wrap`), { method: 'POST', keepalive: true }).catch(() => {});
   stopListening(true); stopSpeaking();
   V.state = 'idle';
   $('voice').classList.remove('open');
@@ -889,7 +931,7 @@ function closeVoice() {
   renderHome();
 }
 $('vclose').onclick = closeVoice; $('vend').onclick = closeVoice;
-document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = () => { if (V.state !== 'idle') { stopListening(true); stopSpeaking(); } Object.assign(V, { mode: b.dataset.vmode, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' }); renderVoice(); });
+document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = () => { if (V.state !== 'idle') { stopListening(true); stopSpeaking(); } Object.assign(V, { mode: b.dataset.vmode, about: b.dataset.vmode === 'test' ? null : V.about, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' }); renderVoice(); });
 
 const vrate = () => +(store.get('voice-rate') || 1.2);
 const vdepth = () => store.get('voice-depth') || 'quick';
@@ -904,8 +946,8 @@ function renderVoice() {
   const due = dueCards().filter(c => V.entryOnly ? c.entry === V.entryOnly : (!V.sourceTitle || c.source === V.sourceTitle)).length;
   $('vsrc').innerHTML = V.mode === 'test'
     ? `${V.sourceTitle ? 'On <b>' + esc(V.sourceTitle) + '</b>' : 'Everything you’ve kept'} · ${due} due · <button id="vpick">Change</button>`
-    : `About <b>${esc(V.sourceTitle || 'anything')}</b> · <button id="vpick">Change</button>`;
-  $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.entryId = 'new'; V.queue = []; renderVoice(); }, { allowNone: true });
+    : V.about === 'journal' ? `About <b>your journal</b>` : `About <b>${esc(V.sourceTitle || 'anything')}</b> · <button id="vpick">Change</button>`;
+  if ($('vpick')) $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.entryId = 'new'; V.queue = []; renderVoice(); }, { allowNone: true });
   orb.className = 'orb ' + V.state;
   orb.innerHTML = V.state === 'speaking' ? I.wave : I.mic;
   $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap for the next essay' : 'Tap to start', opening: 'Opening the mic…', listening: L?.flux && !L.flux.broken ? 'Listening… I’ll know when you’ve finished' : 'Listening… tap when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
@@ -1124,7 +1166,7 @@ async function onHeard(l) {
       return continueTest(res.say);
     }
     const body = { text, audio, mode: 'talk', quick: vdepth() === 'quick' };
-    if (V.entryId === 'new') Object.assign(body, { source: V.source || undefined, part: V.part || undefined, greeting: V.greeting || undefined });
+    if (V.entryId === 'new') Object.assign(body, { source: V.source || undefined, part: V.part || undefined, greeting: V.greeting || undefined, about: V.about || undefined });
     const r = await fetch(withKey(`${API}/e/${V.entryId}/say?stream=1`), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
     // Speak each sentence as it arrives.
