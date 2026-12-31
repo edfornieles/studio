@@ -305,7 +305,7 @@ addEventListener('message', ev => {
   if (ev.origin !== location.origin || !ev.data?.jabber) return;
   const d = ev.data;
   if (d.type === 'nowplaying') { nowPlaying = d.state; renderNP(); }
-  if (d.type === 'note') startNotes({ source: d.source, part: d.part });
+  if (d.type === 'note') d.whole ? openWhole(d.source, d.title) : startNotes({ source: d.source, part: d.part });
   if (d.type === 'talk') { // "Talk about it" in the player: straight into a spoken conversation about its ideas
     const what = d.author ? `${d.author}’s piece` : `“${d.title}”`;
     const g = d.part ? `What’s stayed with you from ${d.part} of “${d.title}”?` : `What’s stayed with you from ${what}?`;
@@ -320,7 +320,7 @@ function renderNP() {
   if (!n || !n.book) { box.innerHTML = ''; return; }
   box.innerHTML = `<div class="np"><button class="ic" id="npPlay" aria-label="${n.playing ? 'Pause' : 'Play'}">${n.playing ? I.pause : I.play}</button><div class="meta"><div class="t">${esc(n.title)}</div><div class="c">${esc(n.chapTitle || '')}</div></div><button class="note" id="npNote">Notes</button></div>`;
   $('npPlay').onclick = () => toJabber({ type: 'toggle' });
-  $('npNote').onclick = () => startNotes({ source: 'book:' + n.book, part: n.chapTitle });
+  $('npNote').onclick = () => openWhole('book:' + n.book, n.title);
 }
 const pauseBook = () => toJabber({ type: 'pause' });
 
@@ -559,6 +559,12 @@ let busy = '', lastErr = null, editing = -1, editingKeeper = null;
 let nsort = store.get('journal-nsort') || 'book';
 let etab = 'notes', talk = null, greeting = null, talkBusy = '';
 
+// Notes on a whole text (an essay or a Jabber book), with talking and testing inside them.
+async function openWhole(source, title) {
+  index = await api('').catch(() => index);
+  const row = index.find(x => x.kind === 'notes' && x.source?.id === source && !x.source?.part);
+  row ? openEntry(row.id, null, 'talk') : openEntry(null, { kind: 'notes', source, part: '', title });
+}
 function openEntry(id, newDraft, page) {
   entry = null; draft = newDraft || null; busy = ''; lastErr = null; editing = -1; editingKeeper = null; keptOpen = false;
   etab = 'notes'; talk = null; greeting = null; talkBusy = '';
@@ -664,7 +670,7 @@ function renderEntry() {
   const turns = e?.turns || [];
   let html = '';
   if (!turns.length && !busy && !rec) html = notes
-    ? '<p class="hint">Talk through what you read, in your own words, as much or as little as you like. Claude chunks it into themes and examples for you to be tested on.</p>'
+    ? '<p class="hint">Talk through what you read, in your own words, as much or as little as you like. Claude chunks it into themes and examples for you to be tested on.</p>' + (draft?.source ? `<button class="contvoice" id="draftTalk">${I.wave}<span>Or talk it over with Claude</span></button>` : '')
     : '<p class="hint">Talk for as long as you like. When you’re done, Claude answers briefly and suggests what might be worth keeping.</p>';
   turns.forEach((t, i) => {
     if (t.role === 'claude') { html += `<div class="msg-ai">${esc(t.text)}</div>`; return; }
@@ -677,6 +683,7 @@ function renderEntry() {
   if (busy) html += `<div class="typing">${esc(busy)}</div>`;
   else if (e && !notes && turns.some(t => t.role === 'claude')) html += `<button class="contvoice" id="contvoice">${I.wave}<span>Talk it through out loud</span></button>`;
   $('thread').innerHTML = html;
+  if ($('draftTalk')) $('draftTalk').onclick = () => { unlockAudio(); openVoice('talk', draft.source, draft.title || '', { part: draft.part || '', start: true, toNotes: true }); };
   if ($('contvoice')) $('contvoice').onclick = () => { unlockAudio(); openVoice('talk', null, '', { talkId: entry.id, from: entry.id, diaryEntry: true, start: true }); };
   $('status').innerHTML = lastErr ? `<p class="err">${esc(lastErr.message)}${lastErr.retry ? ' · <button id="retry">Try again</button>' : ''}</p>` : (e?.lastError ? `<p class="err">${esc(e.lastError)}</p>` : '');
   if (lastErr?.retry) $('retry').onclick = () => { const r = lastErr.retry; lastErr = null; r(); };
@@ -940,7 +947,7 @@ const V = { mode: 'talk', source: null, sourceTitle: '', state: 'idle', entryId:
 const orb = $('orb'), voiceOut = $('voiceOut');
 
 function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
-  Object.assign(V, { mode, source, sourceTitle, pendingSay: '', about: opts.about || null, diaryEntry: !!opts.diaryEntry, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
+  Object.assign(V, { mode, source, sourceTitle, pendingSay: '', toNotes: !!opts.toNotes, about: opts.about || null, diaryEntry: !!opts.diaryEntry, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
   $('voice').classList.add('open'); document.body.style.overflow = 'hidden';
   renderVoice();
   // Opened by a tap on "Talk out loud" or "Test me": start straight away, no second tap.
@@ -948,7 +955,17 @@ function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
 }
 function closeVoice() {
   vlog('close', V.state); flushLog();
-  if (V.mode === 'talk' && V.source && !V.about && V.entryId && V.entryId !== 'new') fetch(withKey(`${API}/e/${V.entryId}/wrap`), { method: 'POST', keepalive: true }).catch(() => {}); // what you said goes into your notes on it
+  if (V.mode === 'talk' && V.source && !V.about && V.entryId && V.entryId !== 'new') { // what you said goes into your notes on it
+    const show = V.toNotes || (V.from && entry?.id === V.from);
+    const w = fetch(withKey(`${API}/e/${V.entryId}/wrap`), { method: 'POST', keepalive: true }).then(r => r.json()).catch(() => null);
+    if (show) {
+      $('voice').classList.remove('open'); stopListening(true); stopSpeaking(); V.state = 'idle';
+      if (V.toNotes) { entry = null; busy = 'Making notes from our conversation…'; renderEntry(); }
+      else { talkBusy = 'Adding this to your notes…'; renderEntry(); }
+      w.then(r => r?.notes ? openEntry(r.notes, null, 'talk') : (busy = talkBusy = '', renderEntry()));
+      return;
+    }
+  }
   if (V.about === 'journal' && !V.diaryEntry && V.entryId && V.entryId !== 'new') fetch(withKey(`${API}/e/${V.entryId}/wrap`), { method: 'POST', keepalive: true }).catch(() => {});
   stopListening(true); stopSpeaking();
   V.state = 'idle';

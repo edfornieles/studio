@@ -1319,6 +1319,7 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
         const row = idx.find(x => x.kind === 'notes' && x.source?.id === e.source.id && low(x.source?.part) === low(e.source.part));
         if (said.length < 120) return json({ ok: true, notes: row?.id || null });
         const n = row ? await loadEntry(env, L, row.id) : await loadEntry(env, L, 'new', { kind: 'notes', source: e.source.id, part: e.source.part });
+        if (!n.title) n.title = e.source.title.slice(0, 120);
         n.turns.push({ role: 'me', text: said, audio: [], fromTalk: e.id, at: new Date().toISOString() });
         e.notedAt = e.turns.length;
         await saveEntry(env, L, n); await saveEntry(env, L, e);
