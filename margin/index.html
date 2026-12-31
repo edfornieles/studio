@@ -731,7 +731,7 @@ function renderInbox() {
   box.append(lab);
   for (const it of inboxItems) {
     const row = document.createElement('div'); row.className = 'prep';
-    const ico = document.createElement('div'); ico.className = 'ico'; ico.textContent = it.kind === 'pdf' ? 'PDF' : it.kind === 'text' ? 'TEXT' : 'LINK';
+    const ico = document.createElement('div'); ico.className = 'ico'; ico.textContent = it.kind === 'pdf' ? 'PDF' : it.kind === 'azw3' ? 'AZW3' : it.kind === 'epub' ? 'EPUB' : it.kind === 'text' ? 'TEXT' : 'LINK';
     const meta = document.createElement('div'); meta.className = 'meta';
     const t = document.createElement('div'); t.className = 't'; t.textContent = it.title || it.name;
     const c = document.createElement('div'); c.className = 'c' + (it.status === 'failed' ? ' fail' : '');
@@ -765,7 +765,7 @@ $('addBtn').onclick = () => openSheet(el => {
     <input class="field" id="linkIn" type="url" inputmode="url" placeholder="https://…" autocapitalize="off" autocorrect="off" spellcheck="false">
     <button class="primary" id="linkGo">Add link</button>
     <div class="or">or</div>
-    <label class="filebtn">Upload a PDF<input type="file" id="fileIn" accept="application/pdf,.pdf"></label>
+    <label class="filebtn">Upload<input type="file" id="fileIn" accept=".pdf,.azw3,.epub,application/pdf,application/vnd.amazon.ebook,application/x-mobipocket-ebook,application/epub+zip"></label>
     <div class="or">or paste the text, for sites that block downloads or paywalled articles</div>
     <input class="field" id="pasteTitle" type="text" placeholder="Title (optional)">
     <textarea class="note-in" id="pasteIn" placeholder="Paste the article text here" style="min-height:110px"></textarea>
@@ -822,11 +822,14 @@ $('addBtn').onclick = () => openSheet(el => {
   el.querySelector('#fileIn').onchange = e => {
     const f = e.target.files?.[0];
     if (!f) return;
-    if (f.size > 24 * 1024 * 1024) { msg.textContent = 'That PDF is over 24 MB, too big for now.'; return; }
+    const ext = f.name.toLowerCase().split('.').pop();
+    const types = { pdf: 'application/pdf', azw3: 'application/vnd.amazon.ebook', epub: 'application/epub+zip' };
+    if (!types[ext]) { msg.textContent = 'Choose a PDF, AZW3 or EPUB file.'; return; }
+    if (f.size > 24 * 1024 * 1024) { msg.textContent = 'That file is over 24 MB, too big for now.'; return; }
     const bar = el.querySelector('#upbar'); bar.hidden = false;
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/library/_inbox' + q + (q ? '&' : '?') + 'name=' + encodeURIComponent(f.name));
-    xhr.setRequestHeader('content-type', 'application/pdf');
+    xhr.setRequestHeader('content-type', types[ext]);
     xhr.upload.onprogress = ev => { if (ev.lengthComputable) bar.firstChild.style.width = (ev.loaded / ev.total * 100) + '%'; msg.textContent = `Uploading ${f.name}…`; };
     xhr.onload = () => {
       if (xhr.status === 201) { let d = {}; try { d = JSON.parse(xhr.responseText); } catch {} addLocal(d); }
