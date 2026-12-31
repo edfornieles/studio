@@ -9,6 +9,17 @@ const TYPES = { gs: 'text/plain; charset=utf-8',
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const MAX_PDF = 24 * 1024 * 1024; // KV values are limited to 25 MB
+// AZW3 is a Mobipocket/Palm database container. Validate its first record and
+// reject DRM before queueing; the actual conversion is on the narrator machine.
+function azw3Error(body) {
+  if (body.byteLength < 86) return 'That file is not a Kindle AZW3 ebook.';
+  const view = new DataView(body), dec = new TextDecoder();
+  const count = view.getUint16(76), first = view.getUint32(78);
+  if (dec.decode(body.slice(60, 68)) !== 'BOOKMOBI' || !count || first < 78 + count * 8 || first + 40 > body.byteLength || dec.decode(body.slice(first + 16, first + 20)) !== 'MOBI')
+    return 'That file is not a Kindle AZW3 ebook.';
+  if (view.getUint16(first + 12) !== 0) return 'This Kindle ebook is DRM-protected. Upload a DRM-free copy.';
+  return '';
+}
 
 // Inbox: links and PDFs waiting to be turned into books. Items live in KV as
 // library/_inbox/<id>.json (+ <id>.pdf). generator/process-inbox.py picks them
@@ -24,6 +35,9 @@ async function inbox(req, env, url) {
   if (req.method === 'DELETE' && id) {
     await env.FILES.delete(prefix + id + '.json');
     await env.FILES.delete(prefix + id + '.pdf');
+    await env.FILES.delete(prefix + id + '.azw3');
+    await env.FILES.delete(prefix + id + '.epub');
+    await env.FILES.delete(prefix + id + '.txt');
     return json({ ok: true });
   }
   if (req.method !== 'POST') return json({ error: 'method' }, 405);
@@ -36,6 +50,23 @@ async function inbox(req, env, url) {
     if (new TextDecoder().decode(body.slice(0, 5)) !== '%PDF-') return json({ error: 'That file is not a PDF.' }, 400);
     await env.FILES.put(prefix + newId + '.pdf', body);
     item = { id: newId, kind: 'pdf', name: (url.searchParams.get('name') || 'Untitled.pdf').slice(0, 200), size: body.byteLength };
+  } else if (/^application\/(?:vnd\.amazon\.ebook|x-mobipocket-ebook|epub\+zip)(?:;|$)/i.test(type) ||
+             (type.startsWith('application/octet-stream') && /\.(azw3|epub)$/i.test(url.searchParams.get('name') || ''))) {
+    const name = (url.searchParams.get('name') || '').trim();
+    const kind = /\.azw3$/i.test(name) ? 'azw3' : /\.epub$/i.test(name) ? 'epub' : '';
+    if (!kind) return json({ error: 'Choose an AZW3 or EPUB file.' }, 400);
+    const body = await req.arrayBuffer();
+    if (body.byteLength > MAX_PDF) return json({ error: 'That file is over 24 MB, too big for now.' }, 413);
+    if (kind === 'azw3') {
+      const problem = azw3Error(body);
+      if (problem) return json({ error: problem }, 400);
+    } else {
+      const magic = new Uint8Array(body, 0, Math.min(body.byteLength, 4));
+      if (magic.length < 4 || magic[0] !== 80 || magic[1] !== 75 || magic[2] !== 3 || magic[3] !== 4)
+        return json({ error: 'That file is not an EPUB ebook.' }, 400);
+    }
+    await env.FILES.put(prefix + newId + '.' + kind, body);
+    item = { id: newId, kind, name: name.slice(0, 200), size: body.byteLength };
   } else {
     const body = await req.json().catch(() => ({}));
     if (typeof body.text === 'string') { // pasted text (for sites that block downloads, paywalls, notes)
