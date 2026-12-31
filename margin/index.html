@@ -658,7 +658,7 @@ function renderText() {
 }
 
 // A paper book, or anything you only want notes on.
-function paperSheet() {
+function paperSheet(prefill = {}) {
   openSheet(el => {
     el.innerHTML = `<h2>Something you’re reading</h2><div class="sub">A place for notes, without audio. Add its text if you have it, so Claude can check your notes against it and test you on it.</div>
       <input class="field" id="pTitle" type="text" placeholder="Title">
@@ -668,6 +668,8 @@ function paperSheet() {
       <label class="check"><input type="checkbox" id="pNarrate"> Make an audiobook of it too</label>
       <button class="primary" id="pGo">Add it</button><div class="msg" id="pMsg"></div>`;
     const g = id => el.querySelector('#' + id), msg = t => { g('pMsg').textContent = t; };
+    g('pTitle').value = prefill.title || '';
+    g('pAuthor').value = prefill.author || '';
     g('pFile').onchange = async () => {
       const f = g('pFile').files[0]; if (!f) return;
       msg('Reading ' + f.name + '…');
@@ -754,10 +756,11 @@ function addLocal(item) {
   inboxTimer = setTimeout(loadInbox, 15000);
 }
 $('addBtn').onclick = () => openSheet(el => {
-  el.innerHTML = `<h2>Add to your library</h2><div class="sub">Ask Claude to find a text, paste a link, or upload a PDF. It's turned into an audiobook in the background; chapters appear as they're ready.</div>
+  el.innerHTML = `<h2>Add to your library</h2><div class="sub">Find a text by title, author or description. Jabber checks catalogues and looks for a readable copy, or you can add a link or file yourself.</div>
     <input class="field" id="findIn" type="text" placeholder="Find… e.g. Solnit’s essay on getting lost" enterkeyhint="search">
     <button class="primary" id="findGo">Find it and add it</button>
-    <div class="msg" id="findMsg"></div>
+    <div class="msg" id="findMsg" role="status"></div>
+    <button class="filebtn" id="findNotes" hidden style="border-style:solid">Add to library without audio</button>
     <div class="or">or</div>
     <input class="field" id="linkIn" type="url" inputmode="url" placeholder="https://…" autocapitalize="off" autocorrect="off" spellcheck="false">
     <button class="primary" id="linkGo">Add link</button>
@@ -775,11 +778,20 @@ $('addBtn').onclick = () => openSheet(el => {
   const find = async () => {
     const v = el.querySelector('#findIn').value.trim(), fm = el.querySelector('#findMsg'), go = el.querySelector('#findGo');
     if (!v || go.disabled) return;
-    go.disabled = true; fm.textContent = 'Searching the web… (this can take a minute)';
+    const notes = el.querySelector('#findNotes'); notes.hidden = true; notes.onclick = null;
+    go.disabled = true; fm.textContent = 'Checking catalogues and readable copies… (this can take a minute)';
     try {
       const r = await fetch('/library/_inbox' + q, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ find: v }) });
       const d = await r.json().catch(() => ({}));
-      if (!r.ok) { fm.textContent = d.error || 'Couldn’t find that.'; return; }
+      if (!r.ok) {
+        fm.textContent = d.error || 'Couldn’t find that.';
+        if (d.title && r.status === 404) {
+          fm.textContent += ' ' + d.title + (d.author ? ' · ' + d.author : '');
+          notes.hidden = false;
+          notes.onclick = () => paperSheet({ title: d.title, author: d.author });
+        }
+        return;
+      }
       fm.textContent = `Found: ${d.found?.note || d.name}`;
       el.querySelector('#findIn').value = '';
       addLocal(d);
@@ -788,7 +800,7 @@ $('addBtn').onclick = () => openSheet(el => {
   };
   el.querySelector('#findGo').onclick = find;
   el.querySelector('#findIn').onkeydown = e => { if (e.key === 'Enter') find(); };
-  el.querySelector('#paperGo').onclick = paperSheet;
+  el.querySelector('#paperGo').onclick = () => paperSheet();
   el.querySelector('#linkGo').onclick = async () => {
     const v = el.querySelector('#linkIn').value.trim();
     if (!v) return;
