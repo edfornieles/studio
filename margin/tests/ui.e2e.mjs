@@ -1,4 +1,4 @@
-// Moving around Jabber: Library <-> Journal, player -> Notes -> player, the conversation page.
+// Moving around Jabber: Library, a text's page, notes and tests over them, the player, the Journal.
 // Serves the app locally with a made-up library and journal, so it needs no key and touches no real data.
 // Run: npm run test:ui
 import { createRequire } from 'node:module';
@@ -15,7 +15,11 @@ const other = { id: 'book', title: 'A Longer Book', author: 'B. Author', section
 const sec = (id, title) => ({ id, title, file: id + '.mp3', duration: 1800, sentences: [{ text: 'It begins here.', start: 0, end: 4 }] });
 const manifests = { essay: { ...essay, sections: [sec('s1', 'On Lanterns')] }, book: { ...other, sections: [sec('s1', 'One'), sec('s2', 'Two')] } };
 const src = { id: 'book:essay', title: essay.title, author: essay.author, book: 'essay' };
+const long = { id: 'own1', title: 'A Longer Book', author: 'B. Author' };
+const own = [{ ...long, chars: 9000, created: now - 9e8, chapters: [{ title: 'One', section: 'I' }, { title: 'Two', section: 'I' }, { title: 'Three', section: 'II' }] }, { id: 'own2', title: 'On Paper', author: 'C. Reader', chars: 0, created: now - 8e8 }];
 const makeEntries = () => ({
+  n2: { id: 'n2', kind: 'notes', source: { ...long, part: 'One' }, date: iso(2), updated: now - 3e8, title: 'One', keepers: [], partsAt: 1, partsKept: true, turns: [{ role: 'me', text: 'The first chapter sets it all out. '.repeat(8), audio: [] }],
+    parts: [{ id: 'p2', title: 'Setting out', idea: 'It begins', image: 'A door', points: ['The door'], mine: [], cue: 'How does it begin?' }] },
   n1: { id: 'n1', kind: 'notes', source: src, date: iso(1), updated: now - 2e8, title: 'On Lanterns', keepers: [], partsAt: 1, partsKept: true, turns: [{ role: 'me', text: 'The boys hide the lantern on purpose. '.repeat(8), audio: [] }],
     parts: [{ id: 'p1', title: 'Hidden light', idea: 'Joy is private', image: 'A buttoned coat', points: ['The coat'], mine: [], cue: 'What do they hide?' }] },
   t1: { id: 't1', kind: 'talk', source: src, date: iso(1), updated: now - 9e7, title: 'On Lanterns', keepers: [], turns: Array.from({ length: 12 }, (_, i) => i % 2 ? { role: 'claude', text: `Reply ${i}. ` + 'It is a secret kept in company. '.repeat(3) } : { role: 'me', text: `Thought ${i} about the lantern` }) },
@@ -23,7 +27,7 @@ const makeEntries = () => ({
 });
 const states = {}; // one journal per run, by access key
 
-const index = entries => Object.values(entries).map(e => ({ id: e.id, kind: e.kind, source: e.source || null, date: e.date, title: e.title, preview: e.turns[0].text.slice(0, 90), parts: (e.parts || []).length, updated: e.updated }));
+const index = entries => Object.values(entries).map(e => ({ id: e.id, kind: e.kind, source: e.source || null, date: e.date, title: e.title, preview: e.parts ? e.parts.map(p => p.title).join(' · ') : e.turns[0].text.slice(0, 90), parts: (e.parts || []).length, updated: e.updated }));
 function api(key, path, body) {
   const { entries, sent } = states[key] ||= { entries: makeEntries(), sent: [] };
   if (path === '/library/index.json') return { books: [essay, other] };
@@ -32,7 +36,9 @@ function api(key, path, body) {
   if (path.startsWith('/library/_progress')) return {};
   if (path.startsWith('/library/_ai/summaries')) return {};
   if (path === '/library/_journal') return index(entries);
-  if (path === '/library/_journal/cards') return [{ id: 'p1', entry: 'n1', source: 'On Lanterns', cue: 'What do they hide?', due: now - 1 }];
+  if (path === '/library/_journal/cards') return [{ id: 'p1', entry: 'n1', source: 'On Lanterns', cue: 'What do they hide?', due: now - 1 }, { id: 'p2', entry: 'n2', source: 'A Longer Book', cue: 'How does it begin?', due: now - 1 }];
+  if (path === '/library/_journal/sources' && !body) return { own: [...(states[key].added || []), ...own], books: [{ ...src }, { id: 'book:book', title: other.title, author: other.author, book: 'book' }] };
+  if (path === '/library/_journal/sources') { const n = { id: 'own' + Date.now(), title: body.title, author: body.author, chars: 0, created: Date.now() }; (states[key].added ||= []).unshift(n); return n; }
   if (path === '/library/_journal/life') return { threads: [{ title: 'The paper', status: 'open', history: [{ note: 'Not started' }] }], experiments: [], people: [] };
   if (path === '/library/_journal/letter') return { latest: { week: '2026-12-27', text: 'Dear you.\n\nA week.' }, due: '2026-12-27' };
   m = path.match(/^\/library\/_journal\/e\/(\w+)(?:\/(\w+))?$/);
@@ -64,6 +70,8 @@ async function run(name, viewport, colorScheme) {
   const j = page.frames().find(f => f.url().includes('/journal/'));
   const playerOpen = () => page.evaluate(() => document.getElementById('player').classList.contains('open'));
   const journalOpen = () => page.evaluate(() => !document.getElementById('journal').hidden);
+  // what's on top in the middle of the screen
+  const top = () => page.evaluate(() => { const e = document.elementFromPoint(innerWidth / 2, 60); return (e.closest('#journal, #player, #tpage, #home') || document.getElementById('home')).id; });
   await step('light by default; Settings changes both pages', async () => {
     const looks = () => Promise.all([page, j].map(f => f.evaluate(() => getComputedStyle(document.body).backgroundColor)));
     const light = 'rgb(250, 250, 250)', dark = 'rgb(11, 11, 11)', other = colorScheme === 'dark' ? dark : light;
@@ -76,7 +84,7 @@ async function run(name, viewport, colorScheme) {
 
   await step('the Journal is ready before it is opened, with headings in the same place', async () => {
     const pos = f => f.evaluate(() => { const r = document.querySelector('.tabs').getBoundingClientRect(); return [r.x, r.y, r.height]; });
-    const lib = await pos(page); await page.click('#journalTab');
+    await page.evaluate(() => scrollTo(0, 0)); const lib = await pos(page); await page.click('#journalTab');
     assert.ok(await j.isVisible('#talk')); assert.deepEqual(await pos(j), lib);
     await settle(); await shot('2-diary');
   });
@@ -87,13 +95,19 @@ async function run(name, viewport, colorScheme) {
     assert.equal(await j.evaluate(() => window.n), 0); assert.equal(await j.evaluate(() => scrollY), 300);
     await j.evaluate(() => scrollTo(0, 0));
   });
-  await step('Diary and Notes', async () => { await j.click('[data-view=notes]'); assert.ok(await j.isVisible('#recall')); await settle(); await shot('3-notes'); await j.click('[data-view=journal]'); });
-  await step('player > Notes opens on the newest part of the conversation', async () => {
-    await j.evaluate(() => document.getElementById('libTab').click());
-    await page.click('.title-card:has-text("On Lanterns")'); await settle(); await shot('4-player');
+  await step('the Journal is only the diary', async () => {
+    assert.equal(await j.locator('[data-view], #recall').count(), 0); await j.evaluate(() => document.getElementById('libTab').click());
+  });
+  await step('the Library has what is due, notes under the texts, and texts without audio', async () => {
+    await page.waitForSelector('#testAll'); assert.match(await page.textContent('#testAll'), /2 ready/);
+    assert.equal(await page.locator('.title-card').count(), 3); assert.equal(await page.locator('.title-card.paper').count(), 1);
+    assert.equal(await page.locator('.tnotes').count(), 2); await shot('3-library');
+  });
+  await step('player > Notes, single essay: opens on the newest part of the conversation', async () => {
+    await page.click('.title-card:has-text("On Lanterns") .go'); await settle(); await shot('4-player');
     await page.click('#noteBtn'); await j.waitForSelector('#tAloud'); await j.waitForSelector('text=You left the coat out of it.'); await settle();
     assert.ok(await j.evaluate(() => { const s = document.getElementById('scroller'); return s.scrollHeight - s.scrollTop - s.clientHeight < 4; }));
-    assert.equal(await page.isVisible('#mini'), false); await shot('5-talk');
+    assert.equal(await top(), 'journal'); await shot('5-talk');
   });
   await step('answering the opening line sends it along, once', async () => {
     const { sent } = states[name];
@@ -102,18 +116,44 @@ async function run(name, viewport, colorScheme) {
     assert.equal(await j.locator('text=You left the coat out of it.').count(), 1);
     await j.fill('#input', 'Yes.'); await j.click('#send'); await page.waitForTimeout(300); assert.equal(sent[1].greeting, undefined); await shot('6-said');
   });
-  await step('closing Notes goes back to the player, over the Library', async () => {
+  await step('closing Notes uncovers the player', async () => {
     await j.click('#close'); await page.waitForTimeout(800); assert.equal(await playerOpen(), true); assert.equal(await journalOpen(), false);
+    await page.click('#close'); await settle(); assert.equal(await top(), 'home');
   });
-  await step('Listen, from notes opened in the Journal, comes back to the notes', async () => {
-    await page.click('#close'); await settle(); await page.click('#journalTab'); await j.click('[data-view=notes]'); await settle(); assert.ok(await page.isVisible('#mini')); await shot('7-notes-playing');
-    await j.click('.rows [data-id=n1]'); await j.click('#listen'); await settle(); assert.equal(await playerOpen(), true);
-    await page.click('#close'); await settle(); assert.equal(await journalOpen(), true); assert.ok(await j.isVisible('#tAloud'));
-    await j.click('#close'); await settle(); assert.equal(await playerOpen(), false); assert.ok(await page.isVisible('#mini'));
+  await step('a longer text: chapters with and without notes, then back', async () => {
+    await page.click('.title-card:has-text("A Longer Book") .tnotes'); await settle(); await shot('7-text');
+    assert.deepEqual(await page.locator('#tbody .rows .t').allTextContents(), ['One', 'Two', 'Three', 'Notes on all of it']);
+    assert.match(await page.textContent('#tbody .rows li:first-child'), /Setting out.*1 part · 1 to recall/);
+    assert.ok(await page.isVisible('#mini'));
+    await page.click('#tbody .rows button:has-text("One")'); await j.waitForSelector('#tAloud'); await settle(); assert.equal(await j.textContent('#etitle'), 'One');
+    assert.ok(await j.isVisible('#listen')); await j.click('#close'); await page.waitForTimeout(700); assert.equal(await top(), 'tpage');
+    await page.click('#tbody .rows button:has-text("Three")'); await settle(); assert.equal(await j.textContent('#etitle'), 'Three'); assert.ok(await j.isVisible('#draftTalk')); assert.equal(await j.locator('#listen').count(), 0); await shot('8-newnotes');
+    await j.click('#close'); await page.waitForTimeout(700);
   });
-  await step('voice screen opens and closes; entry page', async () => {
-    await j.click('[data-view=journal]'); await j.click('.rows [data-id=j0]'); await settle(); await shot('8-entry'); await j.click('#close'); await settle();
-    await j.evaluate(() => openVoice('talk', 'book:essay', 'On Lanterns', { greeting: 'You left the coat out of it.' })); await settle(); await shot('9-voice'); await j.click('#vend'); await settle(); assert.ok(await page.isVisible('#mini'));
+  await step('Listen from a chapter of notes plays that chapter; closing the player returns to the notes', async () => {
+    await page.click('#tbody .rows button:has-text("Two")'); await settle(); await j.click('#listen'); await settle();
+    assert.equal(await top(), 'player'); assert.equal(await page.textContent('#chap'), 'Two');
+    await page.click('#close'); await settle(); assert.equal(await top(), 'journal'); await j.click('#close'); await page.waitForTimeout(700); assert.equal(await top(), 'tpage');
+  });
+  await step('player > Notes, longer text: its chapters, the current one first; closing returns to the player', async () => {
+    await page.click('#tbody .jtalk:has-text("Listen")'); await settle(); assert.equal(await top(), 'player');
+    await page.click('#noteBtn'); await settle(); assert.equal(await top(), 'tpage'); assert.match(await page.textContent('#nowNotes'), /Two/); await shot('9-from-player');
+    await page.click('#tclose'); await page.waitForTimeout(700); assert.equal(await top(), 'player'); await page.click('#close'); await settle(); assert.equal(await top(), 'home');
+  });
+  await step('a paper book: add it, note a chapter by name', async () => {
+    await page.click('#addBtn'); await settle(); await page.click('#paperGo'); await page.fill('#pTitle', 'Outline'); await page.fill('#pAuthor', 'D. Writer'); await page.click('#pGo'); await settle();
+    assert.equal(await page.textContent('#tbody h1'), 'Outline'); await shot('10-paper');
+    await page.click('#tbody .more'); await page.fill('#chIn', 'Chapter 2'); await page.click('#sheetBody .primary'); await settle(); assert.equal(await j.textContent('#etitle'), 'Chapter 2');
+    await j.click('#close'); await page.waitForTimeout(700); await page.click('#tclose'); await settle();
+  });
+  await step('Test me opens over the Library and closes back to it', async () => {
+    await page.click('#testAll'); await j.waitForSelector('text=2 to recall today'); await settle(); await shot('11-test');
+    await j.click('#vend'); await page.waitForTimeout(700); assert.equal(await top(), 'home');
+  });
+  await step('diary entry and look-back voice screen open in the Journal tab', async () => {
+    await page.click('#journalTab'); await settle(); assert.ok(await j.isVisible('#talk')); await j.click('.rows [data-id=j0]'); await settle(); await shot('12-entry'); assert.equal(await page.isVisible('#mini'), false); await j.click('#close'); await settle();
+    assert.equal(await journalOpen(), true); assert.ok(await page.isVisible('#mini'));
+    await j.evaluate(() => openVoice('talk', null, 'your journal', { about: 'journal', greeting: 'You left the coat out of it.' })); await settle(); await shot('13-voice'); await j.click('#vend'); await settle(); assert.ok(await page.isVisible('#mini'));
   });
   await step('no script errors', async () => assert.deepEqual(errors, []));
   await page.close();

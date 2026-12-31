@@ -22,6 +22,7 @@ img { display: block; }
 .home { max-width: 640px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top)) 20px calc(110px + env(safe-area-inset-bottom)); }
 body.covered .mini { display: none; }
 .jframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); z-index: 5; }
+.jframe.over { background: transparent; }
 .head { display: flex; align-items: center; justify-content: space-between; }
 .add { width: 40px; height: 40px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; margin-bottom: 16px; }
 .add svg { width: 20px; height: 20px; }
@@ -61,8 +62,25 @@ body.covered .mini { display: none; }
 .empty { margin-top: 18vh; font: 20px/1.5 var(--sans); color: var(--soft); }
 .foot a { color: var(--soft); }
 
+.title-card .tnotes { font-size: 12px; font-weight: 700; margin-top: 4px; padding: 2px 0; text-decoration: underline; text-underline-offset: 3px; }
+.title-card .tnotes i { font-style: normal; color: var(--accent); }
+.title-card .go { display: block; width: 100%; text-align: left; }
+.paper .cover { background: none; } .paper .type { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); } /* no audio: just the title */
+
+/* ---------- a text: listen, notes chapter by chapter, test me ---------- */
+.tpage { position: fixed; inset: 0; background: var(--bg); overflow-y: auto; transform: translateY(100%); visibility: hidden; transition: transform .32s cubic-bezier(.2, .8, .2, 1), visibility 0s .32s; z-index: 6; }
+.tpage.open { transform: none; visibility: visible; transition: transform .32s cubic-bezier(.2, .8, .2, 1); }
+.twrap { max-width: 640px; margin: 0 auto; padding: calc(8px + env(safe-area-inset-top)) 20px calc(120px + env(safe-area-inset-bottom)); }
+.twrap h1 { font-size: 34px; line-height: 1.05; letter-spacing: -.04em; margin: 8px 0 6px; text-wrap: balance; }
+.twrap .by { font-size: 14px; color: var(--soft); margin-bottom: 20px; }
+.twrap .label { margin-bottom: 0; }
+.twrap .part { font-size: 13px; color: var(--soft); margin: 22px 0 0; }
+.twrap .rows .x small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.twrap .none .t { font-weight: 400; } .twrap .none .d { color: var(--accent); font-weight: 700; }
+.twrap .more { font-size: 14px; font-weight: 700; margin-top: 16px; text-decoration: underline; text-underline-offset: 4px; }
+
 /* ---------- mini player ---------- */
-.mini { z-index: 6; position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); max-width: 620px; margin: 0 auto; display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 8px; background: var(--surface); border-top: 4px solid var(--ink); box-shadow: 0 0 0 1px var(--faint); }
+.mini { z-index: 7; position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); max-width: 620px; margin: 0 auto; display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 8px; background: var(--surface); border-top: 4px solid var(--ink); box-shadow: 0 0 0 1px var(--faint); }
 .mini .cover { width: 46px; }
 .mini .cover .type { text-align: left; font-size: 7px; letter-spacing: 0; padding: 5px; }
 .mini .meta { flex: 1; min-width: 0; text-align: left; }
@@ -150,6 +168,10 @@ pre { font: 11px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word
   <div class="foot"><button id="openSettings">Settings</button> · <button id="openLog">Playback log</button></div>
 </main>
 
+<section class="tpage" id="tpage" aria-label="Text">
+  <div class="twrap"><div class="ptop"><button class="ic" id="tclose" aria-label="Close"></button></div><div id="tbody"></div></div>
+</section>
+
 <button class="mini" id="mini" hidden aria-label="Open player">
   <div class="cover" id="miniCover"></div>
   <div class="meta"><div class="t" id="miniTitle"></div><div class="c" id="miniChap"></div></div>
@@ -227,11 +249,13 @@ const I = {
   down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>',
   list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r=".6" fill="currentColor"/><circle cx="4.5" cy="12" r=".6" fill="currentColor"/><circle cx="4.5" cy="17.5" r=".6" fill="currentColor"/></svg>',
   moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></svg>',
+  wave: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 10v4M9 7v10M13 4v16M17 8v8M21 11v2"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>',
   mark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6.5 4h11v16l-5.5-4-5.5 4z"/></svg>',
 };
 const fwdIcon = n => I.fwd.replace('</svg>', '') + `</svg><b>${n}</b>`;
 const backIcon = n => I.back.replace('</svg>', '') + `</svg><b>${n}</b>`;
-$('close').innerHTML = I.down;
+$('close').innerHTML = $('tclose').innerHTML = I.down;
 $('prev').innerHTML = I.prev; $('next').innerHTML = I.next;
 $('back').innerHTML = backIcon(30); $('fwd').innerHTML = fwdIcon(30);
 $('miniFwd').innerHTML = fwdIcon(30);
@@ -409,6 +433,7 @@ async function loadLibrary() {
   await Promise.all(books.map(async b => { try { manifests[b.id] = await getJSON(lib(b.id) + 'manifest.json' + q); } catch {} }));
   await Promise.all(books.map(b => syncProgress(b.id)));
   renderLibrary();
+  loadShelf();
   $('addBtn').hidden = false;
   loadInbox();
   const last = store.get('jabber-last', null);
@@ -429,10 +454,11 @@ function unlockForm(body, msg) {
 function renderLibrary() {
   const body = $('libbody');
   body.replaceChildren();
-  if (!books.length) { body.innerHTML = '<p class="empty">No books yet.</p>'; return; }
+  const all = texts();
+  if (!all.length) { body.innerHTML = '<p class="empty">Nothing here yet. Tap + to add something.</p>'; return; }
   const last = store.get('jabber-last', null);
   const cont = books.find(b => b.id === last) || books[0];
-  const man = manifests[cont.id];
+  const man = cont && manifests[cont.id];
   if (man) {
     const lab = document.createElement('div'); lab.className = 'label'; lab.textContent = 'Continue listening';
     const card = document.createElement('div'); card.className = 'continue'; card.role = 'button'; card.tabIndex = 0;
@@ -450,6 +476,8 @@ function renderLibrary() {
     card.append(cv, meta, pb);
     body.append(lab, card);
   }
+  const due = dueIn(shelf.cards);
+  if (due) { const b = action(I.wave, 'Test me', `<span class="due">${due} ready to recall</span>`, () => openOver({ test: true })); b.id = 'testAll'; b.style.marginTop = '26px'; body.append(b); }
   // All titles, sorted by the viewer's choice (remembered on this device).
   const lab2 = document.createElement('div'); lab2.className = 'label sorthead';
   const lt = document.createElement('span'); lt.textContent = 'All titles';
@@ -464,19 +492,27 @@ function renderLibrary() {
   lab2.append(lt, sorts);
   const grid = document.createElement('div'); grid.className = 'titles';
   const lastPlayed = id => { const p = prog(id); return Math.max(p.pos?.at || 0, ...(p.history || []).map(h => h.end || 0)); };
-  const addedAt = b => b.added || Date.now();
-  const sorted = [...books].sort(
+  const used = t => Math.max(t.added, t.book ? lastPlayed(t.book.id) : 0, ...t.notes.map(n => n.updated || 0)); // listened to, noted or added
+  const sorted = all.sort(
     mode === 'az' ? (a, b) => shortTitle(a.title).localeCompare(shortTitle(b.title), undefined, { sensitivity: 'base' })
-    : mode === 'added' ? (a, b) => addedAt(b) - addedAt(a)
-    : (a, b) => Math.max(lastPlayed(b.id), addedAt(b)) - Math.max(lastPlayed(a.id), addedAt(a))); // most recently used or added
-  for (const b of sorted) {
-    const c = document.createElement('button'); c.className = 'title-card';
-    const cv = document.createElement('div'); cv.className = 'cover'; coverEl(b, cv);
-    const t = document.createElement('div'); t.className = 't'; t.textContent = shortTitle(b.title);
-    const a = document.createElement('div'); a.className = 'a'; a.textContent = b.author;
-    const bm = manifests[b.id], bp = bm && posOf(b.id) ? bookProgress(bm, posOf(b.id), prog(b.id)).frac : 0;
-    if (bp > 0) { const bar = document.createElement('div'); bar.className = 'bar'; bar.innerHTML = `<i style="width:${(bp * 100).toFixed(1)}%"></i>`; c.append(cv, bar, t, a); } else c.append(cv, t, a);
-    c.onclick = () => openBook(b.id, { show: true });
+    : mode === 'added' ? (a, b) => b.added - a.added
+    : (a, b) => used(b) - used(a));
+  for (const t of sorted) {
+    const c = document.createElement('div'); c.className = 'title-card' + (t.book ? '' : ' paper');
+    const go = document.createElement('button'); go.className = 'go';
+    const cv = document.createElement('div'); cv.className = 'cover'; coverEl(t.book || t, cv);
+    go.append(cv);
+    const b = t.book, bm = b && manifests[b.id], bp = bm && posOf(b.id) ? bookProgress(bm, posOf(b.id), prog(b.id)).frac : 0;
+    if (bp > 0) { const bar = document.createElement('div'); bar.className = 'bar'; bar.innerHTML = `<i style="width:${(bp * 100).toFixed(1)}%"></i>`; go.append(bar); }
+    addText(go, 'div', 't', shortTitle(t.title)); addText(go, 'div', 'a', t.author);
+    go.onclick = () => (bm && firstListenable(bm) >= 0 && bm.sections.some(s => s.file) ? openBook(b.id, { show: true }) : openText(t.key));
+    c.append(go);
+    if (t.notes.length) { // its notes, a tap away without going through the player
+      const n = addText(c, 'button', 'tnotes', 'Notes'), d = dueIn(t.cards);
+      if (d) n.innerHTML = `Notes · <i>${d} due</i>`;
+      n.setAttribute('aria-label', `Notes on ${t.title}${d ? `, ${d} to recall` : ''}`);
+      n.onclick = () => openNotesOf(t);
+    }
     grid.append(c);
   }
   body.append(lab2, grid);
@@ -485,6 +521,178 @@ function renderLibrary() {
 function firstListenable(man) {
   const i = man.sections.findIndex(s => s.file && s.kind !== 'notes');
   return i >= 0 ? i : Math.max(0, man.sections.findIndex(s => s.file));
+}
+
+// ---------- texts: everything you read, with or without audio, and your notes on it ----------
+// Notes are kept by the journal's API. An audiobook and a text of the same title are one text here.
+const JAPI = '/library/_journal';
+let shelf = store.get('jabber-shelf', null) || { notes: [], own: [], cards: [] }; // the last copy shows at once
+async function loadShelf() {
+  if (!KEY) return;
+  try {
+    const [idx, cards, src] = await Promise.all([getJSON(JAPI + q), getJSON(JAPI + '/cards' + q), getJSON(JAPI + '/sources' + q)]);
+    const next = { notes: idx.filter(x => x.kind === 'notes'), own: src.own || [], cards: cards.map(c => ({ entry: c.entry, due: c.due })) };
+    if (JSON.stringify(next) === JSON.stringify(shelf)) return;
+    shelf = next; store.set('jabber-shelf', shelf);
+    renderLibrary(); if (textOpen) renderText();
+  } catch (e) { log('notes: ' + e.message); }
+}
+const tkey = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const dueIn = cards => cards.filter(c => c.due <= Date.now()).length;
+function texts() {
+  const all = new Map();
+  const at = (title, author) => {
+    const key = tkey(title); let t = all.get(key);
+    if (!t) all.set(key, t = { key, title, author: author || '', ids: [], book: null, own: null, added: 0, notes: [], cards: [] });
+    t.author ||= author || ''; return t;
+  };
+  for (const b of books) { const t = at(b.title, b.author); t.book = b; t.ids.push('book:' + b.id); t.added = b.added || Date.now(); }
+  for (const s of shelf.own) { const t = at(s.title, s.author); t.ids.push(s.id); t.added ||= s.created || 0; if (!t.own || (s.chars || 0) > (t.own.chars || 0)) t.own = s; }
+  for (const n of shelf.notes) { const s = n.source, t = at(s?.title || 'Other notes', s?.author); if (s && !t.ids.includes(s.id)) t.ids.push(s.id); t.notes.push(n); t.cards.push(...shelf.cards.filter(c => c.entry === n.id)); }
+  return [...all.values()];
+}
+const textBy = f => texts().find(f);
+const sectionsOf = t => (t.book && manifests[t.book.id]?.sections || []).filter(s => s.kind !== 'notes');
+// The chapters notes can be on: from the uploaded text or the audiobook, plus any you named yourself.
+function chaptersOf(t) {
+  const secs = sectionsOf(t);
+  const out = t.own?.chapters?.length > 1 ? t.own.chapters.map(c => ({ title: c.title, part: c.section || '' })) : secs.length > 1 ? secs.map(s => ({ title: s.title, part: '' })) : [];
+  const has = new Set(out.map(c => tkey(c.title)));
+  for (const n of [...t.notes].reverse()) { const p = n.source?.part, k = tkey(p); if (p && !has.has(k)) { has.add(k); out.push({ title: p, part: '' }); } }
+  return out;
+}
+const noteOn = (t, part) => t.notes.find(n => tkey(n.source?.part) === tkey(part));
+// The audio for a text, or for one chapter of it. The Journal page asks this too, to offer "Listen".
+function audioFor(source, part) {
+  const t = textBy(x => x.ids.includes(source)), secs = t?.book && manifests[t.book.id]?.sections;
+  if (!secs) return null;
+  if (!part) return secs.some(s => s.file) ? { book: t.book.id, i: -1 } : null;
+  const i = secs.findIndex(s => s.file && tkey(s.title) === tkey(part));
+  return i < 0 ? null : { book: t.book.id, i };
+}
+function listenTo(a) {
+  if (!a) return;
+  openBook(a.book, { show: true });
+  if (a.i >= 0 && a.i !== idx) { const s = m.sections[a.i], p = prog(book.id); select(a.i, p.done[s.id] ? 0 : p.heard[s.id] || 0); if (wantPlaying) play(); }
+}
+
+// Notes on a text: straight to them for a single essay, otherwise to its page, chapter by chapter.
+const single = t => !!t.book && sectionsOf(t).length < 2 && !chaptersOf(t).length;
+function openNotesOf(t, opts) { single(t) ? openNotesOn(t, '') : openText(t.key, opts); }
+function openNotesOn(t, part) {
+  const n = noteOn(t, part);
+  if (n) return openOver({ entry: n.id });
+  const id = t.own?.chars || !t.book ? t.own?.id || t.ids[0] : 'book:' + t.book.id;
+  if (id) openOver({ source: id, title: shortTitle(t.title), part });
+}
+function action(icon, title, sub, onclick) {
+  const b = document.createElement('button'); b.className = 'jtalk';
+  b.innerHTML = `<span class="ti">${icon}</span><span><b></b><small>${sub}</small></span>`;
+  b.querySelector('b').textContent = title; b.onclick = onclick; return b;
+}
+const dayOf = iso => {
+  const d = new Date(iso), now = new Date(), n = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
+  return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+};
+
+let textOpen = null; // {key, from: 'player' | undefined, all}
+function openText(key, { from } = {}) {
+  textOpen = { key, from }; renderText(); $('tpage').scrollTop = 0; $('tpage').classList.add('open');
+  document.body.style.overflow = 'hidden';
+  if (from === 'player') $('player').classList.remove('open');
+  loadShelf();
+}
+function closeText() {
+  if (!textOpen) return;
+  const back = textOpen.from === 'player';
+  textOpen = null; document.body.style.overflow = tabNow === 'journal' ? 'hidden' : '';
+  if (back) { openPlayer(); setTimeout(() => { if (!textOpen) $('tpage').classList.remove('open'); }, 330); } else $('tpage').classList.remove('open');
+}
+$('tclose').onclick = closeText;
+function renderText() {
+  const t = textBy(x => x.key === textOpen.key), el = $('tbody');
+  if (!t) return closeText();
+  el.replaceChildren();
+  addText(el, 'h1', '', shortTitle(t.title));
+  addText(el, 'div', 'by', [t.title.includes(':') ? t.title.slice(t.title.indexOf(':') + 1).trim() : '', t.author].filter(Boolean).join(' · '));
+  const man = t.book && manifests[t.book.id], chs = chaptersOf(t), playing = t.book && book?.id === t.book.id ? m.sections[idx] : null;
+  if (man?.sections.some(s => s.file)) {
+    const got = man.sections.filter(s => s.file).length, left = human(bookProgress(man, posOf(t.book.id), prog(t.book.id)).left / store.get('jabber-rate', 1));
+    el.append(action(I.play, 'Listen', got < man.sections.length ? `${got} of ${man.sections.length} chapters ready` : `${left} left`, () => { if (textOpen.from === 'player') closeText(); else openBook(t.book.id, { show: true }); }));
+  }
+  if (playing && chs.length && playing.kind !== 'notes') { const b = action(I.chat, `Notes on “${playing.title}”`, 'The chapter you’re listening to', () => openNotesOn(t, playing.title)); b.id = 'nowNotes'; el.append(b); }
+  if (t.cards.length) { const d = dueIn(t.cards), b = action(I.wave, 'Test me', d ? `<span class="due">${d} ready to recall</span>` : 'Nothing due. Practise anyway', () => openOver({ test: true, source: t.ids[0], title: t.notes[0].source?.title || '' })); b.id = 'testText'; el.append(b); }
+
+  const line = (ul, title, part, n) => {
+    const li = document.createElement('li'); li.className = n ? '' : 'none';
+    const b = document.createElement('button'), x = addText(b, 'span', 'x', '');
+    addText(x, 'span', 't', title);
+    if (n) {
+      const d = dueIn(t.cards.filter(c => c.entry === n.id));
+      if (n.preview) addText(x, 'small', '', n.preview);
+      if (n.parts) addText(x, 'span', 'mk', `${n.parts} part${n.parts > 1 ? 's' : ''}${d ? ` · ${d} to recall` : ''}`);
+    }
+    addText(b, 'span', 'd', n ? dayOf(n.date) : '+ Notes');
+    b.onclick = () => openNotesOn(t, part); li.append(b); ul.append(li);
+  };
+  addText(el, 'div', 'label', chs.length ? 'Chapters' : 'Notes');
+  let ul = addText(el, 'ul', 'rows', ''), group = '';
+  // A long book starts with the chapters you've noted or heard.
+  const heard = c => { const s = man?.sections.find(s => tkey(s.title) === tkey(c.title)); return s && (prog(t.book.id).heard[s.id] || 0) > 60; };
+  const some = chs.length > 24 && !textOpen.all ? chs.filter(c => noteOn(t, c.title) || heard(c)) : chs;
+  for (const c of some) {
+    if (c.part && c.part !== group) { group = c.part; if (!ul.children.length) ul.remove(); addText(el, 'div', 'part', group); ul = addText(el, 'ul', 'rows', ''); }
+    line(ul, c.title, c.title, noteOn(t, c.title));
+  }
+  if (some.length < chs.length) addText(el, 'button', 'more', `All ${chs.length} chapters`).onclick = () => { textOpen.all = true; renderText(); };
+  if (t.ids.length) {
+    if (chs.length) { addText(el, 'div', 'label', 'The whole text'); ul = addText(el, 'ul', 'rows', ''); }
+    line(ul, chs.length ? 'Notes on all of it' : 'The whole text', '', noteOn(t, ''));
+    if (!t.own?.chapters?.length && sectionsOf(t).length < 2) addText(el, 'button', 'more', '+ Notes on a chapter').onclick = () => openSheet(s => {
+      s.innerHTML = '<h2>Which chapter?</h2><input class="field" id="chIn" placeholder="e.g. Chapter 2, or its title" autocomplete="off"><button class="primary">Start notes</button>';
+      const go = () => { const v = s.querySelector('#chIn').value.trim(); if (v) { closeSheet(); openNotesOn(t, v); } };
+      s.querySelector('.primary').onclick = go; s.querySelector('#chIn').onkeydown = e => { if (e.key === 'Enter') go(); };
+      setTimeout(() => s.querySelector('#chIn')?.focus(), 250);
+    });
+  }
+}
+
+// A paper book, or anything you only want notes on.
+function paperSheet() {
+  openSheet(el => {
+    el.innerHTML = `<h2>Something you’re reading</h2><div class="sub">A place for notes, without audio. Add its text if you have it, so Claude can check your notes against it and test you on it.</div>
+      <input class="field" id="pTitle" type="text" placeholder="Title">
+      <input class="field" id="pAuthor" type="text" placeholder="Author" style="margin-top:8px">
+      <textarea class="note-in" id="pText" placeholder="Paste the text (optional)"></textarea>
+      <label class="filebtn">Upload a text file or PDF<input type="file" id="pFile" accept=".txt,.md,.text,.pdf,text/plain,application/pdf"></label>
+      <label class="check"><input type="checkbox" id="pNarrate"> Make an audiobook of it too</label>
+      <button class="primary" id="pGo">Add it</button><div class="msg" id="pMsg"></div>`;
+    const g = id => el.querySelector('#' + id), msg = t => { g('pMsg').textContent = t; };
+    g('pFile').onchange = async () => {
+      const f = g('pFile').files[0]; if (!f) return;
+      msg('Reading ' + f.name + '…');
+      try {
+        let text;
+        if (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) {
+          const { extractPdf } = await import('/js/pdf.js');
+          const out = await extractPdf(f, (i, n) => msg(`Reading page ${i} of ${n}…`));
+          text = out.pages.join('\n\n'); g('pTitle').value ||= out.title || '';
+        } else text = await f.text();
+        g('pText').value = text; g('pTitle').value ||= f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+        msg(`${text.length.toLocaleString()} characters ready.`);
+      } catch (e) { msg('Couldn’t read that file: ' + e.message); }
+    };
+    g('pGo').onclick = async () => {
+      const title = g('pTitle').value.trim(); if (!title) return msg('Give it a title.');
+      if (g('pNarrate').checked && g('pText').value.trim().length < 200) return msg('An audiobook needs the text: paste it or upload a file.');
+      g('pGo').disabled = true; msg('Saving…');
+      try {
+        const r = await fetch(JAPI + '/sources' + q, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, author: g('pAuthor').value, text: g('pText').value, narrate: g('pNarrate').checked }) });
+        const s = await r.json(); if (!r.ok) throw new Error(s.error || 'HTTP ' + r.status);
+        shelf = { ...shelf, own: [s, ...shelf.own] }; closeSheet(); renderLibrary(); if (s.inbox) loadInbox(); openText(tkey(title));
+      } catch (e) { g('pGo').disabled = false; msg(e.message); }
+    };
+  });
 }
 
 // ---------- add links & PDFs (inbox) ----------
@@ -560,6 +768,8 @@ $('addBtn').onclick = () => openSheet(el => {
     <textarea class="note-in" id="pasteIn" placeholder="Paste the article text here" style="min-height:110px"></textarea>
     <button class="primary" id="pasteGo">Add text</button>
     <div class="upbar" id="upbar" hidden><i></i></div>
+    <div class="or">or, for a paper book</div>
+    <button class="filebtn" id="paperGo" style="border-style:solid">Just notes, no audio</button>
     <div class="msg" id="addMsg"></div>`;
   const msg = el.querySelector('#addMsg');
   const find = async () => {
@@ -578,6 +788,7 @@ $('addBtn').onclick = () => openSheet(el => {
   };
   el.querySelector('#findGo').onclick = find;
   el.querySelector('#findIn').onkeydown = e => { if (e.key === 'Enter') find(); };
+  el.querySelector('#paperGo').onclick = paperSheet;
   el.querySelector('#linkGo').onclick = async () => {
     const v = el.querySelector('#linkIn').value.trim();
     if (!v) return;
@@ -852,7 +1063,7 @@ track.addEventListener('pointermove', e => { if (e.buttons) seekTo(e); });
 track.addEventListener('keydown', e => { if (e.key === 'ArrowLeft') seekBy(-15); if (e.key === 'ArrowRight') seekBy(15); });
 
 // ---------- player & controls ----------
-function openPlayer() { $('player').classList.add('open'); render(); }
+function openPlayer() { raise($('player')); $('player').classList.add('open'); render(); }
 function closePlayer() { $('player').classList.remove('open'); renderLibrary(); } // re-sort: what you just played moves up
 $('close').onclick = closePlayer;
 $('mini').onclick = e => { if (e.target.closest('#miniPlay, #miniFwd')) return; openPlayer(); };
@@ -994,7 +1205,7 @@ function summarySheet(i = idx) {
     addText(el, 'div', 'sub', 'Chapter summary');
     const p = addText(el, 'p', 'sumtext', 'Writing the summary…');
     const btn = addText(el, 'button', 'primary', 'Talk about it');
-    btn.onclick = () => { closeSheet(); openNotes(); };
+    btn.onclick = () => { closeSheet(); openNotes(i); };
     try {
       const d = await getJSON(`/library/_ai/summary/${enc(book.id)}/${s.id}${q}`);
       p.textContent = d.summary;
@@ -1033,7 +1244,7 @@ function offerNotes(i) {
   const b = $('notesPrompt');
   b.textContent = 'Talk about it while it’s fresh';
   b.hidden = false;
-  b.onclick = () => { b.hidden = true; openNotes(); };
+  b.onclick = () => { b.hidden = true; openNotes(i); };
   clearTimeout(promptTimer);
   promptTimer = setTimeout(() => { b.hidden = true; }, 5 * 60000);
 }
@@ -1088,56 +1299,65 @@ $('openLog').onclick = () => openSheet(el => {
 document.addEventListener('keydown', e => {
   if (e.target.closest('textarea, input')) return;
   if (e.key === ' ' && m) { e.preventDefault(); audio.paused ? play() : pause(); }
-  if (e.key === 'Escape') { closeSheet(); closePlayer(); }
+  if (e.key === 'Escape') { if ($('sheet').classList.contains('open')) closeSheet(); else if ($('player').classList.contains('open')) closePlayer(); else closeText(); }
 });
 
 log('--- open · home screen: ' + !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches));
 loadLibrary();
 
-// ---------- Journal tab ----------
-// The journal (journal/index.html) runs in an iframe on top of the library, so the book keeps
-// playing while you take notes or talk. They talk by postMessage. The mini player and the full
-// player belong to this page and sit above the journal too, so there is only ever one of each.
+// ---------- Journal ----------
+// journal/index.html runs in an iframe, so the book keeps playing while you write or talk. It is
+// the Journal tab, and it also has the notes and "Test me" pages, which open over the Library, a
+// text's page or the player and uncover them again when they close.
 const jf = $('journal');
-let jfReady = false, jfQueue = [];
-let tabNow = 'library', notesFrom = null; // notesFrom: the tab the player was over when Notes was opened from it
+let jfReady = false, jfQueue = [], tabNow = 'library', overTimer = 0;
 function loadJournal() { if (!jf.src) jf.src = '/journal/'; }
-function toJournal(msg) { if (jfReady) jf.contentWindow.postMessage({ jabber: true, ...msg }, location.origin); else jfQueue.push(msg); }
-jf.onload = () => { if (!jf.src) return; jfReady = true; sendNowPlaying(); jfQueue.splice(0).forEach(toJournal); };
+function toJournal(msg) { if (jfReady) jf.contentWindow.jabber(msg); else { jfQueue.push(msg); loadJournal(); } }
+jf.onload = () => { if (!jf.src) return; jfReady = true; jfQueue.splice(0).forEach(toJournal); };
+// The player and an open note can each be on top of the other: whichever was opened last.
+const layers = [];
+function raise(el) { const i = layers.indexOf(el); if (i >= 0) layers.splice(i, 1); layers.push(el); layers.forEach((x, n) => { x.style.zIndex = 8 + n; }); }
+function openOver(what) {
+  clearTimeout(overTimer);
+  jf.classList.add('over'); raise(jf); jf.hidden = false;
+  document.body.style.overflow = 'hidden';
+  toJournal({ type: 'open', ...what });
+}
+function uncover() {
+  jf.classList.remove('over'); layers.splice(layers.indexOf(jf), 1); jf.style.zIndex = '';
+  jf.hidden = tabNow !== 'journal';
+  document.body.style.overflow = tabNow === 'journal' || textOpen ? 'hidden' : '';
+  toJournal({ type: 'uncovered' });
+  if (tabNow === 'journal') toJournal({ type: 'shown' });
+  loadShelf();
+}
 function showTab(tab) {
   const j = tab === 'journal';
   tabNow = tab;
   loadJournal();
   jf.hidden = !j;
   document.body.style.overflow = j ? 'hidden' : '';
-  document.body.classList.toggle('covered', false);
+  document.body.classList.remove('covered');
   store.set('jabber-tab', tab);
-  if (j) { toJournal({ type: 'shown' }); sendNowPlaying(); }
-}
-function sendNowPlaying() {
-  if (!jfReady) return;
-  toJournal({ type: 'nowplaying', state: book && m ? { book: book.id, title: shortTitle(m.title), playing: !audio.paused } : null });
+  if (j) toJournal({ type: 'shown' }); else loadShelf();
 }
 $('journalTab').onclick = () => showTab('journal');
-// Notes on what you're listening to (always the whole text). Closing them brings you back to the player.
-function openNotes() {
+// Notes from the player: the text's chapters, or straight to one (a chapter just finished or summarised).
+function openNotes(i) {
   if (!book) return;
-  notesFrom = tabNow;
-  showTab('journal');
-  toJournal({ type: 'note', source: 'book:' + book.id, title: shortTitle(m.title) });
-  $('player').classList.remove('open');
+  const t = textBy(x => x.book?.id === book.id);
+  if (i === undefined || single(t)) openNotesOf(t, { from: 'player' }); else openNotesOn(t, m.sections[i].title);
 }
-$('noteBtn').onclick = openNotes;
+$('noteBtn').onclick = () => openNotes();
 addEventListener('message', ev => {
   if (ev.origin !== location.origin || !ev.data?.jabber) return;
   const d = ev.data;
   if (d.type === 'tab') showTab(d.tab);
   if (d.type === 'pause') pause();
-  if (d.type === 'cover') document.body.classList.toggle('covered', d.on && tabNow === 'journal'); // a page is open in the journal: no mini player over it
-  if (d.type === 'back') { openPlayer(); const to = notesFrom || 'library'; notesFrom = null; setTimeout(() => showTab(to), 330); } // once the player has slid over
-  if (d.type === 'open-book' && manifests[d.book]) openBook(d.book, { show: true }); // over the journal, so closing it returns there
+  if (d.type === 'cover' && !jf.classList.contains('over')) document.body.classList.toggle('covered', d.on && tabNow === 'journal'); // a diary page is open: no mini player over it
+  if (d.type === 'back' && jf.classList.contains('over')) overTimer = setTimeout(uncover, 300); // once the page has slid away
+  if (d.type === 'listen') listenTo(audioFor(d.source, d.part));
 });
-['playing', 'pause', 'loadedmetadata'].forEach(ev => audio.addEventListener(ev, sendNowPlaying));
 if (params.get('tab') === 'journal' || (params.get('tab') !== 'library' && store.get('jabber-tab', 'library') === 'journal')) showTab('journal');
 else setTimeout(loadJournal, 1500); // ready before it's asked for
 </script>

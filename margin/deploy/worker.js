@@ -277,8 +277,9 @@ async function transcribe(env, buf, names = '') {
 }
 
 function entryPreview(e) {
-  const me = e.turns.find(t => t.role === 'me' && t.text);
-  return me ? me.text.slice(0, 140) : '';
+  if (e.kind === 'notes' && e.parts?.length) return e.parts.map(p => p.title).join(' · ').slice(0, 220);
+  const s = (e.turns.find(t => t.role === 'me' && t.text)?.text || '').trim();
+  return s.length <= 140 ? s : s.slice(0, 140).replace(/\s+\S*$/, '') + '…';
 }
 
 async function saveEntry(env, L, e) {

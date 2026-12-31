@@ -30,10 +30,7 @@
 .contvoice { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; margin: 8px 0 4px; padding: 9px 16px; border: 1px solid var(--ink); font-weight: 700; font-size: 14px; }
 .contvoice svg { width: 16px; height: 16px; }
 .lifelink { display: block; margin: 8px 0 0; font-size: 13px; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }
-.jtalk { display: flex; gap: 14px; align-items: center; width: 100%; text-align: left; border-top: 1px solid var(--ink); padding: 12px 0; }
-.jtalk .ti { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; }
-.jtalk .ti svg { width: 17px; height: 17px; }
-.jtalk b { display: block; font-size: 15px; } .jtalk small, .life small { display: block; color: var(--soft); font-size: 13px; margin-top: 2px; } .jtalk .due { color: var(--accent); font-weight: 700; }
+.life small { display: block; color: var(--soft); font-size: 13px; margin-top: 2px; }
 .letter { border-top: 1px solid var(--ink); padding: 7px 0 14px; }
 .letter .label { margin: 0; border: 0; padding: 0; } .letter .ltext { margin: 6px 0 8px; font-family: var(--sans); line-height: 1.5; }
 .letter .lact { display: flex; gap: 14px; } .letter .lact button { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
@@ -41,19 +38,12 @@
 .life { list-style: none; padding: 0; margin: 0; } .life li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--faint); }
 .life b { font-weight: 700; font-size: 14px; } .tdot { width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; flex: none; background: var(--soft); }
 .tdot.open { background: #c98a6b; } .tdot.stalled { background: #b9b2a8; } .tdot.exp { background: var(--ink); }
-.seg { display: flex; margin: 0 0 18px; }
-.seg button { flex: 1; text-align: left; font-size: 15px; font-weight: 700; color: var(--soft); padding: 9px 10px; border: 1px solid var(--ink); }
-.seg button + button { border-left: 0; }
-.seg button.on { background: var(--ink); color: var(--bg); }
-.seg i { font-style: normal; float: right; min-width: 20px; height: 20px; padding: 0 5px; margin: 1px 0 -1px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-size: 12px; line-height: 20px; text-align: center; }
+
+/* opened over the Library: only the page itself shows, what's underneath stays in view */
+html:has(body.over), body.over { background: transparent; }
+body.over .home { visibility: hidden; }
 
 /* entries */
-.rows .x .t { font-weight: 700; }
-.rows .x small { display: -webkit-box; color: var(--soft); font-size: 13px; margin-top: 2px; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.srchead { display: flex; justify-content: space-between; align-items: baseline; margin: 22px 0 2px; border-top: 1px solid var(--ink); padding-top: 7px; }
-.srchead b { font: 700 20px/1.15 var(--sans); }
-.srchead small { color: var(--soft); font-size: 12px; }
-.srchead button { font-size: 12px; font-weight: 700; color: var(--accent); }
 
 /* overlays: same as Jabber's Reflect */
 .reflect { position: fixed; inset: 0; background: var(--bg); z-index: 15; transform: translateY(100%); transition: transform .3s cubic-bezier(.2, .8, .2, 1); display: flex; flex-direction: column; }
@@ -149,7 +139,6 @@
 .sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 640px; margin: 0 auto; max-height: 86svh; overflow-y: auto; background: var(--surface); z-index: 21; padding: 10px 20px calc(24px + env(safe-area-inset-bottom)); transform: translateY(105%); transition: transform .28s cubic-bezier(.2, .8, .2, 1); }
 .sheet .rows button { font-size: 15px; }
 .filebtn { display: block; width: 100%; margin-top: 10px; padding: 13px; border: 1px dashed var(--soft); text-align: center; font-weight: 700; cursor: pointer; font-size: 14px; }
-.check { display: flex; gap: 8px; align-items: center; font-size: 14px; margin-top: 12px; }
 
 .unlock { margin-top: 12vh; }
 .field { width: 100%; font: 16px/1.4 var(--sans); padding: 12px; border: 1px solid var(--faint); background: var(--surface); color: var(--ink); min-height: 80px; }
@@ -161,7 +150,7 @@
   <div class="brand">Jabber</div>
   <nav class="tabs"><a id="libTab" href="/">Library</a><button class="on">Journal</button></nav>
   <div id="body"></div>
-  <div class="foot" id="foot" hidden>Private to you.</div>
+  <div class="foot" id="foot" hidden>Your diary, private to you. Notes on what you read are in the Library.</div>
 </main>
 
 <!-- an entry: journal or notes -->
@@ -237,16 +226,25 @@ $('mic').innerHTML = I.mic;
 const EMBED = window.parent !== window;
 const toJabber = msg => EMBED && parent.postMessage({ jabber: true, ...msg }, location.origin);
 $('libTab').onclick = ev => { if (EMBED) { ev.preventDefault(); toJabber({ type: 'tab', tab: 'library' }); } };
-let nowPlaying = null; // {book, title, playing}
-let fromPlayer = false; // these notes were opened from the player: closing them goes back to it
+// The Library opens notes and tests here, over whatever it is showing; closing them uncovers it again.
+let over = false;
 const setCover = on => toJabber({ type: 'cover', on });
-addEventListener('message', ev => {
-  if (ev.origin !== location.origin || !ev.data?.jabber) return;
-  const d = ev.data;
-  if (d.type === 'nowplaying') { const was = nowPlaying?.book; nowPlaying = d.state; if (was !== nowPlaying?.book && view === 'notes') drawHome(); }
-  if (d.type === 'note') { openWhole(d.source, d.title); fromPlayer = true; }
+window.jabber = d => { // called straight from the Library's tap, so sound and the microphone may start
+  if (d.type === 'open') {
+    over = true; document.body.classList.add('over');
+    if (d.test) openVoice('test', d.source || null, d.title || '', { entryOnly: d.entry, start: true });
+    else if (d.entry) openEntry(d.entry, null, 'talk');
+    else if (d.part) openEntry(null, { kind: 'notes', source: d.source, part: d.part, title: d.title });
+    else openWhole(d.source, d.title);
+  }
+  if (d.type === 'uncovered') { over = false; document.body.classList.remove('over'); }
   if (d.type === 'shown') { const open = !!document.querySelector('.reflect.open'); setCover(open); if (!open) renderHome(); }
-});
+};
+function leave() { // the last page has closed
+  if (document.querySelector('.reflect.open')) return;
+  document.body.style.overflow = '';
+  if (over) toJabber({ type: 'back' }); else { setCover(false); renderHome(); }
+}
 const pauseBook = () => toJabber({ type: 'pause' });
 
 // ---------- key (same personal link as Jabber) ----------
@@ -280,7 +278,7 @@ const srcName = s => s ? s.title + (s.author ? ' · ' + s.author : '') + (s.part
 
 const PROMPTS = [
   'What stayed with you today?',
-  'What are you reading, and what do you make of it?',
+  'Who did you spend time with, and how was it?',
   'What’s on your mind?',
   'What did you notice today that you’d like to keep?',
   'What would you like to remember from this week?',
@@ -292,9 +290,7 @@ function closeSheet() { $('sheet').classList.remove('open'); $('scrim').classLis
 $('scrim').onclick = closeSheet;
 
 // ---------- home ----------
-let index = [], cards = [], life = null, letters = null, sources = null, homeSeen = '';
-let view = store.get('journal-view', 'journal'); // 'journal' (the diary) | 'notes'
-let nsort = store.get('journal-nsort') || 'book';
+let index = [], cards = [], life = null, letters = null, sources = null, homeSeen = ''; // cards: what you can be tested on, loaded with the test
 const dueCards = () => cards.filter(c => c.due <= Date.now());
 
 // What we already have is on screen at once; fresh data replaces it only if something changed,
@@ -303,14 +299,14 @@ async function renderHome() {
   if (!KEY) return unlock();
   if (homeSeen) drawHome();
   let got;
-  try { got = await Promise.all([api(''), api('/cards'), api('/life').catch(() => life), api('/letter').catch(() => letters)]); }
+  try { got = await Promise.all([api(''), api('/life').catch(() => life), api('/letter').catch(() => letters)]); }
   catch (e) {
     if (e.status === 401) return unlock('That key isn’t valid. Paste your current personal link.');
     if (!homeSeen) $('body').innerHTML = `<p class="err">${esc(e.message)}</p>`;
     return;
   }
   const seen = JSON.stringify(got);
-  [index, cards, life, letters] = got;
+  [index, life, letters] = got;
   if (seen !== homeSeen) { homeSeen = seen; drawHome(); }
   writeLetter();
 }
@@ -318,7 +314,7 @@ async function renderHome() {
 let drawn = '';
 function drawHome() {
   if (!homeSeen) return;
-  const html = homeSeg() + (view === 'notes' ? notesHome() : diaryHome());
+  const html = diaryHome();
   if (html === drawn && $('body').firstChild) return;
   const y = scrollY;
   $('body').innerHTML = drawn = html;
@@ -326,10 +322,6 @@ function drawHome() {
   $('foot').hidden = false;
   wireHome();
 }
-const homeSeg = () => {
-  const due = dueCards().length;
-  return `<div class="seg"><button data-view="journal" class="${view === 'journal' ? 'on' : ''}">Diary</button><button data-view="notes" class="${view === 'notes' ? 'on' : ''}">Notes${due ? `<i>${due}</i>` : ''}</button></div>`;
-};
 const action = (id, icon, title, sub) => `<button class="jtalk" id="${id}"><span class="ti">${icon}</span><span><b>${title}</b><small>${sub}</small></span></button>`;
 const byDate = (items, fmt, r) => { // headed groups by day or month, newest first
   const g = new Map(); for (const x of items) { const k = fmt(x.date); if (!g.has(k)) g.set(k, []); g.get(k).push(x); }
@@ -351,43 +343,13 @@ function diaryHome() {
   return html + (js.length ? byDate(js, month, row) : '<p class="empty" style="margin-top:28px">Your first entry will appear here.</p>');
 }
 
-function notesHome() {
-  const due = dueCards().length, ns = index.filter(x => x.kind === 'notes'), np = nowPlaying;
-  let html = '';
-  if (cards.length) html += action('recall', I.wave, 'Test me', due ? `<span class="due">${due} ready to recall</span>` : 'Nothing due. Practise anyway');
-  if (np?.book) html += action('npNote', I.chat, esc(np.title), 'Notes on what you’re listening to');
-  html += action('newNotes', I.pen, 'Notes on something else', 'A book, essay or text');
-  if (!ns.length) return html + '<p class="empty" style="margin-top:28px">Your notes will appear here, grouped by the text they’re on.</p>';
-  html += `<div class="sorthead label"><span>Notes</span><span class="sorts"><button data-nsort="book" class="${nsort === 'book' ? 'on' : ''}">By text</button><button data-nsort="date" class="${nsort === 'date' ? 'on' : ''}">By date</button></span></div>`;
-  const parts = x => x.parts ? `<span class="mk">${x.parts} part${x.parts > 1 ? 's' : ''}</span>` : '';
-  if (nsort === 'date') {
-    const dayName = d => new Date(d).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
-    return html + byDate(ns, dayName, x => `<li><button data-id="${x.id}"><span class="x"><span class="t">${esc([x.source?.title || 'Notes', x.source?.part].filter(Boolean).join(' — '))}</span><small>${esc(x.preview)}</small>${parts(x)}</span></button></li>`);
-  }
-  const groups = new Map(); // one heading per text, even if it was added more than once
-  for (const x of ns) { const k = (x.source?.title || '-').toLowerCase().trim(); if (!groups.has(k)) groups.set(k, { source: x.source, items: [] }); groups.get(k).items.push(x); }
-  for (const [, g] of groups) {
-    g.items.sort((a, b) => (a.date < b.date ? -1 : 1)); // in the order you took them, usually the book's order
-    const s = g.source, whole = g.items.length === 1 && !s?.part; // a single essay is its own row, with no heading over it
-    if (!whole) html += `<div class="srchead"><b>${esc(s?.title || 'Other notes')}</b>${s ? `<button data-addnote="${esc(s.id)}">+ Notes</button>` : ''}</div>`;
-    html += `<ul class="rows">${g.items.map(x => `<li><button data-id="${x.id}"><span class="x"><span class="t">${esc(whole ? s?.title || x.title || 'Notes' : x.source?.part || 'The whole text')}</span><small>${esc(x.preview)}</small>${parts(x)}</span><span class="d">${day(x.date)}</span></button></li>`).join('')}</ul>`;
-  }
-  return html;
-}
-
 function wireHome() {
   const body = $('body'), on = (id, f) => { if ($(id)) $(id).onclick = f; };
-  body.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { view = b.dataset.view; store.set('journal-view', view); scrollTo(0, 0); drawHome(); });
-  body.querySelectorAll('[data-nsort]').forEach(b => b.onclick = () => { nsort = b.dataset.nsort; store.set('journal-nsort', nsort); drawHome(); });
   body.querySelectorAll('.rows [data-id]').forEach(b => b.onclick = () => openEntry(b.dataset.id));
-  body.querySelectorAll('[data-addnote]').forEach(b => b.onclick = () => startNotes({ source: b.dataset.addnote, title: index.find(x => x.source?.id === b.dataset.addnote)?.source?.title }));
   on('talk', () => { openEntry(null, { kind: 'journal' }); startRecording(); });
   on('write', () => { openEntry(null, { kind: 'journal' }); setTimeout(() => $('input').focus(), 320); });
   on('jtalk', () => openVoice('talk', null, 'your journal', { start: true, about: 'journal' }));
   on('lifelink', () => openSheet(threadsPage()));
-  on('recall', () => openVoice('test', null, '', { start: true }));
-  on('npNote', () => openWhole('book:' + nowPlaying.book, nowPlaying.title));
-  on('newNotes', () => pickSource(s => startNotes(s)));
   const letter = letters?.latest;
   on('lread', () => openSheet(`<div class="label">Sunday letter · ${esc(weekOf(letter.week))}</div>${letter.text.split(/\n\s*\n/).map(p => `<p class="lpara">${esc(p)}</p>`).join('')}`));
   on('llisten', () => { unlockAudio(); openVoice('talk', null, 'your journal', { about: 'journal', greeting: letter.text }); say(letter.text); });
@@ -413,88 +375,18 @@ function unlock(msg) {
   };
 }
 
-// ---------- sources (what notes are about) ----------
+// ---------- choosing what to talk about ----------
 async function loadSources() { sources = await api('/sources'); return sources; }
-async function pickSource(done, { allowNone = false } = {}) {
-  openSheet('<h2>What are these notes on?</h2><p class="sub">Loading…</p>');
+async function pickSource(done) {
+  openSheet('<h2>What would you like to talk about?</h2><p class="sub">Loading…</p>');
   try { await loadSources(); } catch (e) { $('sheetBody').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
-  const own = sources.own || [], books = sources.books || [];
-  let html = `<h2>${allowNone ? 'What would you like to talk about?' : 'What are these notes on?'}</h2>`;
-  if (allowNone) html += `<ul class="rows"><li><button data-src=""><span class="x"><span class="t">Anything</span><small>Your journal and everything you’ve kept</small></span></button></li></ul>`;
-  if (own.length) html += `<div class="label" style="margin-top:14px">Your texts</div><ul class="rows">${own.map(s => `<li><button data-src="${s.id}"><span class="x"><span class="t">${esc(s.title)}</span><small>${esc([s.author, s.part].filter(Boolean).join(' · '))}${s.chars ? ' · text uploaded' : ''}</small></span></button></li>`).join('')}</ul>`;
-  if (books.length) html += `<div class="label" style="margin-top:14px">In your Jabber library</div><ul class="rows">${books.map(s => `<li><button data-src="${s.id}"><span class="x"><span class="t">${esc(s.title)}</span><small>${esc(s.author)}</small></span></button></li>`).join('')}</ul>`;
-  if (!allowNone) html += `<button class="primary" id="newSrc">+ Something new</button>`;
-  $('sheetBody').innerHTML = html;
+  const seen = new Set(), all = [...(sources.own || []), ...(sources.books || [])].filter(s => { const k = s.title.toLowerCase().trim(); return !seen.has(k) && seen.add(k); });
+  const li = (id, t, sub) => `<li><button data-src="${id}"><span class="x"><span class="t">${esc(t)}</span><small>${esc(sub)}</small></span></button></li>`;
+  $('sheetBody').innerHTML = `<h2>What would you like to talk about?</h2><ul class="rows">${li('', 'Anything', 'Your journal and everything you’ve kept')}${all.map(s => li(s.id, s.title, s.author || '')).join('')}</ul>`;
   $('sheetBody').querySelectorAll('[data-src]').forEach(b => b.onclick = () => {
-    const id = b.dataset.src; const s = [...own, ...books].find(x => x.id === id);
-    closeSheet(); done(id ? { source: id, title: s?.title } : null);
+    const s = all.find(x => x.id === b.dataset.src);
+    closeSheet(); done(s ? { source: s.id, title: s.title } : null);
   });
-  if ($('newSrc')) $('newSrc').onclick = () => newSourceSheet(done);
-}
-
-function newSourceSheet(done) {
-  openSheet(`<h2>Something new</h2><p class="sub">A book, essay or article. Add its text if you have it, so Claude can check your notes against it and test you on it.</p>
-    <input type="text" id="sTitle" placeholder="Title (e.g. Coventry)">
-    <input type="text" id="sAuthor" placeholder="Author">
-    <input type="text" id="sPart" placeholder="Chapter or essay (optional)">
-    <textarea id="sText" rows="5" placeholder="Paste the text (optional)"></textarea>
-    <label class="filebtn">Upload a text file or PDF<input type="file" id="sFile" accept=".txt,.md,.text,.pdf,text/plain,application/pdf"></label>
-    <label class="check"><input type="checkbox" id="sNarrate"> Also turn the text into an audiobook in Jabber</label>
-    <button class="primary" id="sGo">Start notes</button><p class="msg" id="sMsg"></p>`);
-  $('sFile').onchange = async () => {
-    const f = $('sFile').files[0]; if (!f) return;
-    $('sMsg').textContent = 'Reading ' + f.name + '…';
-    try {
-      let text;
-      if (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) {
-        const { extractPdf } = await import('/js/pdf.js');
-        const out = await extractPdf(f, (i, n) => { $('sMsg').textContent = `Reading page ${i} of ${n}…`; });
-        text = out.pages.join('\n\n');
-        if (!$('sTitle').value && out.title) $('sTitle').value = out.title;
-      } else text = await f.text();
-      $('sText').value = text;
-      if (!$('sTitle').value) $('sTitle').value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
-      $('sMsg').textContent = `${text.length.toLocaleString()} characters ready.`;
-    } catch (e) { $('sMsg').textContent = 'Couldn’t read that file: ' + e.message; }
-  };
-  $('sGo').onclick = async () => {
-    const title = $('sTitle').value.trim();
-    if (!title) { $('sMsg').textContent = 'Give it a title.'; return; }
-    $('sGo').disabled = true; $('sMsg').textContent = 'Saving…';
-    try {
-      const s = await post('/sources', { title, author: $('sAuthor').value, part: $('sPart').value, text: $('sText').value, narrate: $('sNarrate').checked });
-      closeSheet(); done({ source: s.id, title: s.title, part: s.part });
-    } catch (e) { $('sGo').disabled = false; $('sMsg').textContent = e.message; }
-  };
-}
-
-function startNotes({ source, title, part }) {
-  if (!source) return;
-  if (part) return openEntry(null, { kind: 'notes', source, part, title });
-  if (!sources) return loadSources().catch(() => { sources = { own: [], books: [] }; }).then(() => startNotes({ source, title, part }));
-  const t = title || index.find(x => x.source?.id === source)?.source?.title || '';
-  const done = index.filter(x => x.kind === 'notes' && (x.source?.title || '').toLowerCase() === t.toLowerCase() && x.source?.part);
-  // If the whole text is uploaded with its chapters, pick from those.
-  const chs = (sources?.own || []).find(x => x.id === source)?.chapters || [];
-  const has = new Set(done.map(x => x.source.part.toLowerCase()));
-  let sec = '';
-  const chList = chs.length ? `<div class="label" style="margin-top:14px">Chapters</div><ul class="rows">${chs.map(c => {
-    const head = c.section && c.section !== sec ? `</ul><div class="label" style="margin:12px 0 0;font-size:11px">${esc(sec = c.section)}</div><ul class="rows">` : '';
-    return head + `<li><button data-part="${esc(c.title)}"><span class="x"><span class="t">${esc(c.title)}</span>${has.has(c.title.toLowerCase()) ? '<small>Has notes</small>' : ''}</span></button></li>`;
-  }).join('')}</ul>` : '';
-  openSheet(`<h2>${esc(t || 'Notes')}</h2><p class="sub">Which chapter or essay are these notes on?</p>
-    ${chs.length ? '' : '<input class="field" id="partIn" placeholder="e.g. Chapter 2, or the essay’s title" autocomplete="off">'}
-    ${done.length && !chs.length ? `<div class="label" style="margin-top:14px">Add to</div><ul class="rows">${done.map(x => `<li><button data-open="${x.id}"><span class="x"><span class="t">${esc(x.source.part)}</span><small>${day(x.date)}${x.parts ? ' · ' + x.parts + ' parts' : ''}</small></span></button></li>`).join('')}</ul>` : ''}
-    ${chList}
-    ${chs.length ? '' : '<button class="primary" id="partGo">Start notes</button>'}`);
-  const go = p => {
-    const had = done.find(x => x.source.part.toLowerCase() === (p || '').toLowerCase());
-    closeSheet(); had ? openEntry(had.id, null, 'notes') : openEntry(null, { kind: 'notes', source, part: p || '', title: t });
-  };
-  if ($('partGo')) $('partGo').onclick = () => go($('partIn').value.trim());
-  $('sheetBody').querySelectorAll('[data-part]').forEach(b => b.onclick = () => go(b.dataset.part));
-  $('sheetBody').querySelectorAll('[data-open]').forEach(b => b.onclick = () => { closeSheet(); openEntry(b.dataset.open, null, 'notes'); });
-  if (!chs.length) setTimeout(() => $('partIn')?.focus(), 300);
 }
 
 // ---------- entry view ----------
@@ -508,12 +400,12 @@ function openWhole(source, title) {
   if (find()) return openEntry(find().id, null, 'talk');
   openEntry(null, { kind: 'notes', source, part: '', title });
   const d = draft; // the list may be out of date: check, and switch if there are notes after all
-  api('').then(i => { index = i; if (draft === d && !entry && !rec && !input.value.trim() && find()) { const fp = fromPlayer; openEntry(find().id, null, 'talk'); fromPlayer = fp; } }).catch(() => {});
+  api('').then(i => { index = i; if (draft === d && !entry && !rec && !input.value.trim() && find()) openEntry(find().id, null, 'talk'); }).catch(() => {});
 }
 function openEntry(id, newDraft, page) {
   entry = null; draft = newDraft || null; busy = ''; lastErr = null; editing = -1; editingKeeper = null; keptOpen = false;
   etab = 'notes'; talk = null; talkLoaded = false; greeting = null; talkBusy = '';
-  $('entry').classList.add('open'); setCover(true); fromPlayer = false;
+  $('entry').classList.add('open'); setCover(true);
   document.body.style.overflow = 'hidden';
   renderEntry();
   if (id) {
@@ -550,7 +442,7 @@ function renderMove() {
   const box = $('moveBox'), e = entry, m = e?.suggestMove;
   box.hidden = !(e && (e.kind || 'journal') === 'journal' && m && m.source && !busy);
   if (box.hidden) return;
-  box.innerHTML = `<div class="keeper"><div class="k">This sounds like notes on <b>${esc(m.title)}${m.part ? ' — ' + esc(m.part) : ''}</b> rather than a journal entry. Move it to your notes? It will be sorted into parts for recall.</div>
+  box.innerHTML = `<div class="keeper"><div class="k">This sounds like notes on <b>${esc(m.title)}${m.part ? ' — ' + esc(m.part) : ''}</b> rather than a journal entry. Move it to that text in your Library? It will be sorted into parts for recall.</div>
     <div class="kacts"><button class="keep" id="mvYes">Move to notes</button><button id="mvNo">Keep in journal</button></div></div>`;
   $('mvYes').onclick = async () => {
     busy = 'Moving to your notes…'; renderEntry();
@@ -592,9 +484,7 @@ function closeEntry() {
   if (rec) cancelRecording();
   $('player').pause();
   $('entry').classList.remove('open');
-  document.body.style.overflow = '';
-  if (fromPlayer) { fromPlayer = false; toJabber({ type: 'back' }); } else setCover(false);
-  renderHome();
+  leave();
 }
 $('close').onclick = closeEntry;
 $('del').onclick = async () => {
@@ -614,11 +504,11 @@ const newParams = () => { // query for creating an entry
 function renderEntry() {
   const e = entry, notes = kindOf() === 'notes';
   $('when').textContent = (notes ? 'Notes · ' : '') + (e ? `${day(e.date)} · ${clock(e.date)}` : day(new Date().toISOString()));
-  const src = e?.source || (draft?.source ? { title: draft.title, part: draft.part, book: draft.source.startsWith('book:') ? draft.source.slice(5) : '' } : null);
+  const src = e?.source || (draft?.source ? { title: draft.title, part: draft.part, id: draft.source } : null);
   // the text's name once, then who it's by and a way back to listening
   $('etitle').textContent = src ? src.part || src.title : e?.title || '';
-  $('srcline').innerHTML = src ? [src.part && src.title, src.author].filter(Boolean).map(esc).concat(src.book ? '<button id="listen">Listen</button>' : []).join(' · ') : '';
-  if ($('listen')) $('listen').onclick = () => EMBED ? toJabber({ type: 'open-book', book: src.book }) : (location.href = '/');
+  $('srcline').innerHTML = src ? [src.part && src.title, src.author].filter(Boolean).map(esc).concat(src.id && EMBED && parent.audioFor?.(src.id, src.part) ? '<button id="listen">Listen</button>' : []).join(' · ') : '';
+  if ($('listen')) $('listen').onclick = () => toJabber({ type: 'listen', source: src.id, part: src.part });
   $('del').parentElement.hidden = !e;
   $('input').placeholder = 'Write, or tap to talk';
   const turns = e?.turns || [];
@@ -915,7 +805,7 @@ function closeVoice() {
     const w = fetch(withKey(`${API}/e/${V.entryId}/wrap`), { method: 'POST', keepalive: true }).then(r => r.json()).catch(() => null);
     if (show) {
       $('voice').classList.remove('open'); stopListening(true); stopSpeaking(); V.state = 'idle';
-      if (V.toNotes) { entry = null; busy = 'Making notes from our conversation…'; renderEntry(); const fp = fromPlayer, d = draft; w.then(r => { if (draft !== d || entry) return; if (r?.notes) { openEntry(r.notes, null, 'talk'); fromPlayer = fp; } else { busy = ''; renderEntry(); } }); return; }
+      if (V.toNotes) { entry = null; busy = 'Making notes from our conversation…'; renderEntry(); const d = draft; w.then(r => { if (draft !== d || entry) return; if (r?.notes) openEntry(r.notes, null, 'talk'); else { busy = ''; renderEntry(); } }); return; }
       // back on the notes with the conversation in view; the parts catch up behind it
       const id = V.from; etab = 'talk'; greeting = '';
       api('/e/' + V.entryId).then(t => { if (entry?.id === id) { talk = t; talkLoaded = true; renderEntry(); toEnd(); } }).catch(() => {});
@@ -934,8 +824,7 @@ function closeVoice() {
     document.body.style.overflow = ''; return;
   }
   if (V.from && entry?.id === V.from) { api('').then(i => { index = i; loadTalk(); }); return; } // back to the notes' Talk page
-  document.body.style.overflow = ''; setCover(false);
-  renderHome();
+  leave();
 }
 $('vclose').onclick = closeVoice; $('vend').onclick = closeVoice;
 document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = async () => {
@@ -964,7 +853,7 @@ function renderVoice() {
   $('vsrc').innerHTML = V.mode === 'test'
     ? `${V.sourceTitle ? 'On <b>' + esc(V.sourceTitle) + '</b>' : 'Everything you’ve kept'} · ${due} due · <button id="vpick">Change</button>`
     : V.diaryEntry ? `About <b>today’s entry</b>` : V.about === 'journal' ? `About <b>your journal</b>` : `About <b>${esc(V.sourceTitle || 'anything')}</b> · <button id="vpick">Change</button>`;
-  if ($('vpick')) $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.entryId = 'new'; V.queue = []; renderVoice(); }, { allowNone: true });
+  if ($('vpick')) $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.entryId = 'new'; V.queue = []; renderVoice(); });
   orb.className = 'orb ' + V.state;
   orb.innerHTML = V.state === 'speaking' ? I.wave : I.mic;
   $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap for the next essay' : 'Tap to start', opening: 'Opening the mic…', listening: L?.flux && !L.flux.broken ? 'Listening… I’ll know when you’ve finished' : 'Listening… tap when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
@@ -1354,6 +1243,7 @@ async function switchToTalk(line) {
   return say(line);
 }
 async function startTest(lead) {
+  V.said = V.said || 'One moment…'; renderVoice();
   cards = await api('/cards').catch(() => cards);
   index = await api('').catch(() => index);
   let pool = cards.filter(c => V.entryOnly ? c.entry === V.entryOnly : (!V.sourceTitle || c.source === V.sourceTitle));

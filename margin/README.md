@@ -6,8 +6,8 @@ A personal audiobook library and journal at **https://jabber.edfornieles.com**, 
 
 | Path | Role |
 |---|---|
-| `index.html` | Library and player. Owns the audio, the mini player and the full player, also over the Journal |
-| `journal/index.html` | The Journal: Diary, Notes, the entry page and the voice screen. Runs in an iframe inside `index.html` |
+| `index.html` | Library, each text's page (chapters and notes), and the player. Owns the audio and the mini player |
+| `journal/index.html` | The diary, plus the notes page and voice screen the Library opens. Runs in an iframe inside `index.html` |
 | `ui.css` | Colours, type and parts shared by both pages |
 | `js/theme.js` | Light by default; Light / Dark / Auto is in Settings, kept per device |
 | `deploy/worker.js` | The Cloudflare Worker: files, access key, progress sync, inbox, summaries, and everything the Journal does with Claude |
@@ -18,14 +18,15 @@ A personal audiobook library and journal at **https://jabber.edfornieles.com**, 
 | `lab/`, `listen/` | The original lock-screen test page; a redirect for old links |
 | `docs/` | Plans for the journal and for sharing |
 
-No build step. The two pages talk by `postMessage` (see "Journal tab" at the end of `index.html`).
+No build step. How the two pages talk is under "Journal" at the end of `index.html`.
 
-## How the Journal works
-- **Diary**: talk or write; Claude answers. Entries are copied to the Diary document in paragraphs, never reworded. "Look back together" talks across all of it.
-- **Notes** are always on a text. Each set has the conversation (Talk), the Parts it was sorted into for recall, and My notes. Ending a conversation adds what you said to the notes and redoes the parts.
+## How it fits together
+- **Library**: everything you read, with audio or without (an outlined cover). An audiobook and an uploaded text with the same title count as one text. "Notes" under a cover, or in the player, opens the text's page: every chapter with its notes, parts and what's due. A single essay goes straight to its one set of notes. "Test me" at the top covers everything due.
+- **Notes**: each set has the conversation (Talk), the Parts it was sorted into for recall, and My notes. Ending a conversation adds what you said to the notes and redoes the parts.
 - **Test me** asks about parts when they fall due (1, 3, 7, 16, 35, 90, 180 days).
+- **Journal**: only the diary. Talk or write; Claude answers. Entries are copied to the Diary document in paragraphs, never reworded. "Look back together" talks across all of it, and Claude still knows your notes.
+- The notes and test pages live in `journal/index.html` and open over the Library (`openOver` in `index.html`), so closing one uncovers whatever was there.
 - How Claude takes a turn (short, one point, no reflex questions) is `TURN_TAKING` in `deploy/worker.js`. It is used for every spoken conversation; change it there.
-- Closing notes returns you to wherever you opened them from.
 
 ## Making audio (`generator/`)
 ```sh
