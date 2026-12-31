@@ -17,7 +17,7 @@ NAME = "jabber"
 HOST = "jabber.edfornieles.com"
 API = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}"
 ROOT = Path(__file__).resolve().parent.parent
-INCLUDE = ["index.html", "ui.css", "manifest.webmanifest", "js/pdf.js", "js/extract.js", "lab", "listen", "journal"]
+INCLUDE = ["index.html", "ui.css", "manifest.webmanifest", "js/theme.js", "js/pdf.js", "js/extract.js", "lab", "listen", "journal"]
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "proxy-injected")
 
 

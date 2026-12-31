@@ -5,12 +5,11 @@
   --bg: #fafafa; --surface: #ffffff; --raised: #ececec; --ink: #0a0a0a; --soft: #666666; --faint: #d9d9d9; --dim: #b4b4b4;
   --accent: #d8131b; --accent-ink: #ffffff; --cover: #0a0a0a; --shadow: 0 -1px 0 var(--ink);
   --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
-  color-scheme: light dark;
+  color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #0b0b0b; --surface: #161616; --raised: #262626; --ink: #f4f4f4; --soft: #9b9b9b; --faint: #303030; --dim: #5e5e5e;
-    --accent: #ff4338; --accent-ink: #000000; --cover: #262626; }
-}
+:root[data-theme=dark] { --bg: #0b0b0b; --surface: #161616; --raised: #262626; --ink: #f4f4f4; --soft: #9b9b9b; --faint: #303030; --dim: #5e5e5e;
+    --accent: #ff4338; --accent-ink: #000000; --cover: #262626;
+  color-scheme: dark; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
 body { font: 16px/1.45 var(--sans); }

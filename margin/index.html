@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Jabber</title>
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fafafa">
+<script src="/js/theme.js"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Jabber">
@@ -1040,6 +1040,7 @@ function offerNotes(i) {
 
 $('openSettings').onclick = () => openSheet(async el => {
   el.innerHTML = `<h2>Settings</h2>
+    <div class="sorthead"><span class="sub">Appearance</span><span class="sorts" id="themes">${['light', 'dark', 'auto'].map(t => `<button data-theme-pick="${t}" class="${theme.get() === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</span></div>
     <div class="label" style="margin-top:14px">Anthropic API key</div>
     <div class="sub" id="keyState">Checking…</div>
     <div class="sub">Used for chapter summaries and for discussing what you've listened to. It's checked with Anthropic, stored privately in your Cloudflare account, and never shown again. Create one at console.anthropic.com › API Keys.</div>
@@ -1048,6 +1049,11 @@ $('openSettings').onclick = () => openSheet(async el => {
     <button class="filebtn" id="keyRemove" hidden style="border-style:solid">Remove key</button>
     <div class="msg" id="keyMsg"></div>`;
   const state = el.querySelector('#keyState'), msg = el.querySelector('#keyMsg');
+  el.querySelector('#themes').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    theme.set(b.dataset.themePick);
+    for (const x of b.parentNode.children) x.classList.toggle('on', x === b);
+  };
   const show = d => {
     if (d.error) { state.textContent = d.error; return; }
     state.textContent = d.anthropic.set ? `Connected · key ending ${d.anthropic.last4} ✓` : 'No key yet.';

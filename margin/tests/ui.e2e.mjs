@@ -64,6 +64,14 @@ async function run(name, viewport, colorScheme) {
   const j = page.frames().find(f => f.url().includes('/journal/'));
   const playerOpen = () => page.evaluate(() => document.getElementById('player').classList.contains('open'));
   const journalOpen = () => page.evaluate(() => !document.getElementById('journal').hidden);
+  await step('light by default; Settings changes both pages', async () => {
+    const looks = () => Promise.all([page, j].map(f => f.evaluate(() => getComputedStyle(document.body).backgroundColor)));
+    const light = 'rgb(250, 250, 250)', dark = 'rgb(11, 11, 11)', other = colorScheme === 'dark' ? dark : light;
+    assert.deepEqual(await looks(), [light, light]);
+    await page.click('#openSettings'); await settle(); await shot('0-settings');
+    for (const [t, want] of [['dark', dark], ['light', light], ['auto', other]]) { await page.click(`[data-theme-pick=${t}]`); await page.waitForTimeout(150); assert.deepEqual(await looks(), [want, want], t); }
+    await page.mouse.click(5, 5); await settle();
+  });
   await shot('1-library');
 
   await step('the Journal is ready before it is opened, with headings in the same place', async () => {

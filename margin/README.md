@@ -9,6 +9,7 @@ A personal audiobook library and journal at **https://jabber.edfornieles.com**, 
 | `index.html` | Library and player. Owns the audio, the mini player and the full player, also over the Journal |
 | `journal/index.html` | The Journal: Diary, Notes, the entry page and the voice screen. Runs in an iframe inside `index.html` |
 | `ui.css` | Colours, type and parts shared by both pages |
+| `js/theme.js` | Light by default; Light / Dark / Auto is in Settings, kept per device |
 | `deploy/worker.js` | The Cloudflare Worker: files, access key, progress sync, inbox, summaries, and everything the Journal does with Claude |
 | `deploy/deploy.py` | Uploads the files and the Worker |
 | `js/pdf.js`, `js/extract.js` | PDF text extraction (two columns, running headers, footnotes), used by the Journal's upload and the generator |
