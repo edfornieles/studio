@@ -614,7 +614,7 @@ async function journalWrap(env, L, e) {
     messages: [{ role: 'user', content: `Keepers already kept:\n${known || '(none)'}\n\nThe conversation:\n${e.turns.map(t => (t.role === 'claude' ? 'Listener: ' : 'Them: ') + t.text).join('\n')}` }] });
   const out = JSON.parse(textOf(data));
   if (out.title) e.title = out.title;
-  e.keepers = e.keepers.filter(k => k.status !== 'suggested').concat((out.keepers || []).slice(0, 3).map(k => ({ id: newId(), text: k.text, cue: k.cue, status: 'suggested' })));
+  e.keepers = e.keepers.filter(k => k.status !== 'suggested').concat((out.keepers || []).slice(0, 3).map(k => ({ id: newId(), text: k.text, cue: k.cue, status: 'kept' })));
   return e;
 }
 
@@ -664,7 +664,7 @@ These are NOT journal entries: they are notes on a text${e.source ? ` (${e.sourc
     const ch = o?.chapters?.find(c => norm(c.title) === norm(out.about.chapter));
     e.suggestMove = { source: o ? o.id : b ? 'book:' + b.id : '', title: o?.title || b?.title || out.about.source, part: ch?.title || out.about.chapter || '' };
   }
-  e.keepers = e.keepers.filter(k => k.status !== 'suggested').concat((out.keepers || []).slice(0, 3).map(k => ({ id: newId(), text: k.text, cue: k.cue, status: 'suggested' })));
+  e.keepers = e.keepers.filter(k => k.status !== 'suggested').concat((out.keepers || []).slice(0, 3).map(k => ({ id: newId(), text: k.text, cue: k.cue, status: isJ ? 'kept' : 'suggested' })));
   return e;
 }
 
@@ -1181,6 +1181,7 @@ async function journal(req, env, path, L, url, ctx) {
         later(updateLife(env, L, fresh, e.date.slice(0, 10), 'Jabber diary entry'));
       }
       await saveEntry(env, L, e);
+      if ((e.kind || 'journal') === 'journal') await syncCards(env, L, e);
       return json(e);
     }
     if (action === 'talk' && req.method === 'POST') {
@@ -1268,7 +1269,7 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
         await journalWrap(env, L, e).catch(() => {});
         await paraTurns(env, e);
         const fresh = mine.slice(e.lifeAt || 0).map(t => t.text).join('\n'); e.lifeAt = mine.length;
-        await saveEntry(env, L, e);
+        await saveEntry(env, L, e); await syncCards(env, L, e);
         later(updateLife(env, L, fresh, e.date.slice(0, 10), 'Jabber diary entry'));
         return json(e);
       }

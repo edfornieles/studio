@@ -553,7 +553,7 @@ let nsort = store.get('journal-nsort') || 'book';
 let etab = 'notes', talk = null, greeting = null, talkBusy = '';
 
 function openEntry(id, newDraft, page) {
-  entry = null; draft = newDraft || null; busy = ''; lastErr = null; editing = -1; editingKeeper = null;
+  entry = null; draft = newDraft || null; busy = ''; lastErr = null; editing = -1; editingKeeper = null; keptOpen = false;
   etab = 'notes'; talk = null; greeting = null; talkBusy = '';
   $('entry').classList.add('open');
   document.body.style.overflow = 'hidden';
@@ -737,13 +737,20 @@ async function saveParts(parts, kept) {
 }
 
 // ---------- keepers (journal) ----------
+let keptOpen = false;
 function renderKeepers() {
   const ks = (entry?.keepers || []).filter(k => k.status !== 'dropped');
   const box = $('keepers');
   box.hidden = !ks.length;
   if (!ks.length) { box.innerHTML = ''; return; }
   const sug = ks.some(k => k.status === 'suggested');
-  box.innerHTML = `<h3>${sug ? 'Worth keeping?' : 'Kept'}</h3>` + ks.map(k => {
+  // In diary entries the keepers work in the background (for recall); they stay folded away unless opened.
+  if (kindOf() !== 'notes' && !sug && editingKeeper === null && !keptOpen) {
+    box.innerHTML = `<button class="lifelink" id="keptOpen">Kept for recall · ${ks.length}</button>`;
+    $('keptOpen').onclick = () => { keptOpen = true; renderKeepers(); };
+    return;
+  }
+  box.innerHTML = `<h3>${sug ? 'Worth keeping?' : 'Kept'}${kindOf() !== 'notes' && !sug ? ' <button id="keptClose">Hide</button>' : ''}</h3>` + ks.map(k => {
     if (editingKeeper === k.id) return `<div class="keeper"><textarea id="kText" rows="3">${esc(k.text)}</textarea><textarea id="kCue" rows="2" placeholder="Recall prompt">${esc(k.cue)}</textarea><div class="kacts"><button class="keep" data-ksave="${k.id}">Keep</button><button data-kcancel>Cancel</button></div></div>`;
     if (k.status === 'kept') return `<div class="keeper kept"><div class="k">${esc(k.text)}</div><div class="cue"><b>You’ll be asked:</b> ${esc(k.cue)}</div><div class="state">✓ Kept<button data-kedit="${k.id}">Edit</button><button data-kundo="${k.id}">Remove</button></div></div>`;
     return `<div class="keeper"><div class="k">${esc(k.text)}</div><div class="cue"><b>You’d be asked:</b> ${esc(k.cue)}</div><div class="kacts"><button class="keep" data-kkeep="${k.id}">Keep</button><button data-kedit="${k.id}">Edit</button><button data-kdrop="${k.id}">Not this</button></div></div>`;
@@ -753,6 +760,7 @@ function renderKeepers() {
   box.querySelectorAll('[data-kdrop]').forEach(b => b.onclick = () => set(b.dataset.kdrop, { status: 'dropped' }));
   box.querySelectorAll('[data-kundo]').forEach(b => b.onclick = () => set(b.dataset.kundo, { status: 'dropped' }));
   box.querySelectorAll('[data-kedit]').forEach(b => b.onclick = () => { editingKeeper = b.dataset.kedit; renderKeepers(); $('kText').focus(); });
+  if ($('keptClose')) $('keptClose').onclick = () => { keptOpen = false; renderKeepers(); };
   box.querySelectorAll('[data-kcancel]').forEach(b => b.onclick = () => { editingKeeper = null; renderKeepers(); });
   box.querySelectorAll('[data-ksave]').forEach(b => b.onclick = () => set(b.dataset.ksave, { status: 'kept', text: $('kText').value.trim(), cue: $('kCue').value.trim() }));
 }
