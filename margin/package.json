@@ -1,11 +1,11 @@
 {
-  "name": "margin",
+  "name": "jabber",
   "private": true,
   "type": "module",
-  "description": "Margin: PDF listening library (static, no build step)",
+  "description": "Jabber: audiobooks from PDFs and links, with a journal (static files, no build step)",
   "scripts": {
-    "serve": "python3 -m http.server 8000",
     "test": "node --test tests/unit.test.js",
-    "test:e2e": "node tests/e2e.mjs"
+    "test:ui": "node tests/ui.e2e.mjs",
+    "test:lab": "node tests/lab.e2e.mjs"
   }
 }

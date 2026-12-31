@@ -1,9 +1,9 @@
 {
-  "name": "Margin — Listening Library",
-  "short_name": "Margin",
+  "name": "Jabber",
+  "short_name": "Jabber",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#171815",
-  "theme_color": "#171815"
+  "background_color": "#fafafa",
+  "theme_color": "#fafafa"
 }

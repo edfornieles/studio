@@ -232,59 +232,6 @@ async function overview(env, book, force) {
   return out;
 }
 
-const MODES = {
-  discuss: 'Discuss the ideas with them as a thoughtful, challenging partner. Ask what they made of it, offer counter-readings and tensions, and press on vague claims. Keep turns short (under 120 words) and end with one question.',
-  rephrase: 'They will try to explain the chapter in their own words. Respond like a good tutor: say briefly what they captured well, what they missed, blurred or misread, and point them back to the specific passage (quote it). Never rewrite their explanation for them; invite them to try again. Under 150 words.',
-  quiz: 'Help them learn the chapter. Ask one question at a time about its key ideas (not trivia). After each answer, say what was right or missing in a sentence or two, then ask the next question. Under 100 words per turn.',
-};
-
-async function chat(env, listener, body) {
-  const { book, sid, mode = 'discuss', messages = [] } = body;
-  if (!book || !sid || !Array.isArray(messages)) throw Object.assign(new Error('bad request'), { status: 400 });
-  const [text, info, sm] = await Promise.all([chapterText(env, book, sid), bookInfo(env, book), env.FILES.get(`library/_summaries/${book}/${sid}.json`, 'json')]);
-  if (!text) throw Object.assign(new Error('No text for this chapter yet.'), { status: 404 });
-  const msgs = messages.slice(-30).map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content).slice(0, 8000) }));
-  if (!msgs.length || msgs[0].role !== 'user') msgs.unshift({ role: 'user', content: 'I just finished listening to this chapter.' });
-  const data = await claude(env, {
-    max_tokens: 3000,
-    system: [
-      { type: 'text', text: `You are a reading companion inside Jabber, an app where someone listens to books and then reflects on what they heard. ${MODES[mode] || MODES.discuss}\n\nGround everything in the chapter text below. When you refer to the text, quote it exactly in “curly quotes” so the app can link the quote back to the audio. Keep the source's ideas distinct from your own views and from theirs. Plain text only, no markdown headings.` },
-      { type: 'text', text: `Book: ${info.title}${info.author ? ' (' + info.author + ')' : ''}\n${sm ? 'Chapter summary: ' + sm.summary + '\n' : ''}\nChapter text:\n<chapter>\n${text.slice(0, 180000)}\n</chapter>`, cache_control: { type: 'ephemeral' } },
-    ],
-    messages: msgs,
-  });
-  return { reply: textOf(data) };
-}
-
-const NOTE_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['title', 'yourWords', 'ideas', 'questions', 'quotes'],
-  properties: {
-    title: { type: 'string', description: 'A short title for the note (max 8 words).' },
-    yourWords: { type: 'array', items: { type: 'string' }, description: "The person's own best articulations, quoted from their messages (lightly trimmed, never rewritten)." },
-    ideas: { type: 'array', items: { type: 'string' }, description: 'Key ideas that came out of the conversation, one sentence each.' },
-    questions: { type: 'array', items: { type: 'string' }, description: 'Open questions worth returning to.' },
-    quotes: { type: 'array', items: { type: 'string' }, description: 'Exact quotes from the chapter text that were discussed.' },
-  },
-};
-
-async function makeNote(env, listener, body) {
-  const { book, sid, mode = 'discuss', messages = [], chapter = '' } = body;
-  if (!messages.some(m => m.role === 'user')) throw Object.assign(new Error('Nothing to make a note from yet.'), { status: 400 });
-  const transcript = messages.map(m => `${m.role === 'assistant' ? 'AI' : 'ME'}: ${m.content}`).join('\n\n').slice(0, 60000);
-  const data = await claude(env, {
-    max_tokens: 4000,
-    output_config: { effort: 'low', ...jsonOut(NOTE_SCHEMA) },
-    system: 'Turn a reflection conversation about a book chapter into a concise study note. Keep the person\'s own words as theirs: quote them, never paraphrase them into yours. Only include quotes that appear in the conversation.',
-    messages: [{ role: 'user', content: `Chapter: ${chapter}\n\nConversation:\n${transcript}` }],
-  });
-  const note = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), book, sid, chapter, mode, date: new Date().toISOString(), ...JSON.parse(textOf(data)), transcript: messages.slice(-60) };
-  const key = `library/_notes/${listener}/${book}.json`;
-  const all = (await env.FILES.get(key, 'json')) || [];
-  all.push(note);
-  await env.FILES.put(key, JSON.stringify(all));
-  return note;
-}
-
 async function ai(req, env, path, listener, url) {
   const parts = path.split('/').slice(3); // ['summary', book, sid] etc.
   try {
@@ -295,15 +242,6 @@ async function ai(req, env, path, listener, url) {
       const out = {};
       await Promise.all(list.keys.filter(k => !k.name.endsWith('_overview.json')).map(async k => { const v = await env.FILES.get(k.name, 'json'); if (v) out[v.sid] = { line: v.line }; }));
       return json(out);
-    }
-    if (parts[0] === 'chat' && req.method === 'POST') return json(await chat(env, listener, await req.json()));
-    if (parts[0] === 'note' && req.method === 'POST') return json(await makeNote(env, listener, await req.json()));
-    if (parts[0] === 'notes' && req.method === 'GET') return json((await env.FILES.get(`library/_notes/${listener}/${parts[1]}.json`, 'json')) || []);
-    if (parts[0] === 'notes' && req.method === 'DELETE' && parts[2]) {
-      const key = `library/_notes/${listener}/${parts[1]}.json`;
-      const all = ((await env.FILES.get(key, 'json')) || []).filter(n => n.id !== parts[2]);
-      await env.FILES.put(key, JSON.stringify(all));
-      return json({ ok: true });
     }
     return json({ error: 'unknown' }, 404);
   } catch (e) {
@@ -666,7 +604,7 @@ async function journalReply(env, L, e) {
     max_tokens: 2500,
     output_config: { effort: 'low', ...jsonOut(REPLY_SCHEMA) },
     system: [
-      { type: 'text', text: `You are the listener in Jabber Journal, a spoken journal. The person talks (their words reach you as a speech transcript, so forgive transcription slips) and you answer briefly, like a good friend who is paying attention: reflect back the thing that seems to matter, and ask at most one question that helps them go further. No advice unless asked, no therapy-speak, no praise, no summaries of what they just said. Plain text, no markdown.
+      { type: 'text', text: `You are the listener in Jabber Journal, a spoken journal. The person talks (their words reach you as a speech transcript, so forgive transcription slips) and you answer briefly, like a good friend who is paying attention: notice the thing that seems to matter and say something about it, in one to three sentences. Ask a question only when there is one you want answered; often there is not, and a remark is better company. No advice unless asked, no therapy-speak, no praise, no summaries of what they just said. Plain text, no markdown.
 
 The journal also exists to help them remember. They believe it is better to remember slowly than not at all, and they read and listen to books (in the Jabber app) and want to keep the ideas. So also suggest "keepers": the one to three things from what they said that are worth carrying for months, such as an insight, an idea from a book and what they made of it, a decision, or a connection. Ordinary news about their day is not a keeper unless it carries meaning. Do not repeat keepers they already have or have dropped. It is fine to suggest none.
 
@@ -876,8 +814,18 @@ async function claudeStream(env, body, onText) {
       if (ev.type === 'error') throw Object.assign(new Error(ev.error?.message || 'Claude stream failed'), { status: 502 });
     }
   }
+  if (!all.trim()) throw err('Claude had no answer to that. Try saying it another way.', 502);
   return all;
 }
+// How to take a turn. The content was always good; what made it stiff was the turn-taking: long speeches in
+// answer to "yeah, exactly", restating what was said, and a question at the end of nearly every turn.
+const TURN_TAKING = `How to take your turn. This is a conversation, heard not read: about 25 words is ten seconds of listening.
+- One point per turn, the most interesting one. Leave the rest unsaid; they can ask, or it can come up later.
+- Match them. A few words from them ("yeah, exactly", "hmm, not sure", "maybe") gets one or two sentences back. A developed thought gets 30 to 70 words. Go longer, up to 120, only when they ask you to explain or remind them of something.
+- Start with your own thought. Do not open by restating, praising or grading what they said ("So you...", "That's a sharp point", "You're close", "Fair").
+- Do not make a habit of questions. Most turns end on something they can pick up or push against. Ask only when you want to know the answer, one at a time, and not if your last turn ended with one.
+- When they hesitate, do not answer with a new argument: say the same thing more simply, offer one concrete detail, or leave room. When they agree, add a small turn of your own or let it rest. When they disagree, say where you stand in a sentence or two, and change your mind if they are right.
+- Vary how you begin and how long you go on. Earlier turns of yours in this conversation may be longer than this; do not copy them.`;
 async function talkRequest(env, L, e, mode) {
   let ctx = '';
   const aboutJournal = e.about === 'journal', diaryEntry = (e.kind || 'journal') === 'journal';
@@ -915,9 +863,9 @@ async function talkRequest(env, L, e, mode) {
     system: [
       { type: 'text', text: `You are a spoken conversation partner in Jabber Journal. Everything you write is read aloud, so write the way people talk: no lists, no markdown, no headings, no parenthetical asides. Their words reach you through speech recognition, so forgive slips.
 
-${diaryEntry ? `You are the listener in their spoken diary, now talking with them out loud about today's entry, like a good friend who is paying attention and knows their life (you know the people they mention from the record below). Reflect back what seems to matter, notice links to their open threads or experiments where they are real, and ask at most one question that helps them go further. No advice unless asked, no therapy-speak, no praise, no summaries of what they just said. Usually 30-90 words a turn.` : aboutJournal ? `They want to talk about their own journal: the patterns, themes and habits across their entries (in Jabber and in the diary they write by hand, kept since 2015), and how to build better ones. Talk like a perceptive friend who has read all of it closely and remembers. Ground what you say in their own words with dates ("On the 29th you said…", "Back in March 2019 you wrote…"), so it stays honest; notice what recurs, what has changed over time, and what they might not see themselves. They have asked for help here, so you may suggest things, but never lecture and never use therapy-speak. When a pattern is clear and they want to change it, help them design one small, concrete experiment (one thing, a specific when, easy to check, e.g. "the first hour of the day on the Mother text, before any coding"), agree on it in their words, and say you'll check in on it. If an experiment is running, ask how it is going and help them review it honestly after a week or two: keep it, adjust it or drop it. Usually 60-140 words a turn, flowing spoken sentences; one question at most. Private material: use what bears on what they are asking, and don't bring up painful details they haven't raised.` : mode === 'test' ? 'They asked you to test them. Ask one open question at a time about a core idea in the material below. Keep test turns under 50 words.' : 'Talk like two intellectuals who have both read the same book, over a long dinner. You have read it closely and have your own views. When they raise a point, engage with it properly: say what Cusk actually does with it (paraphrase or briefly quote the passage), what you make of it, where it is strong or slippery, and connect it to other parts of the book, to their notes, or to other writers and ideas where that helps. Offer your own reading, and disagree when you do. Usually 80-160 words a turn, in flowing spoken sentences. You do not have to end with a question; when you do, make it a real one you are curious about, not a quiz. If they ask you to test them, switch to one open question at a time about a core idea.'}
+${diaryEntry ? `You are the listener in their spoken diary, now talking with them out loud about today's entry, like a good friend who is paying attention and knows their life (you know the people they mention from the record below). Say what you notice, make a link to their open threads or experiments when it is real, and be willing to just keep them company. When they are tired or winding down, let them stop. No advice unless asked, no therapy-speak, no praise.` : aboutJournal ? `They want to talk about their own journal: the patterns, themes and habits across their entries (in Jabber and in the diary they write by hand, kept since 2015), and how to build better ones. Talk like a perceptive friend who has read all of it closely and remembers. Ground what you say in their own words with dates ("On the 29th you said…", "Back in March 2019 you wrote…"), so it stays honest; notice what recurs, what has changed over time, and what they might not see themselves. They have asked for help here, so you may suggest things, but never lecture and never use therapy-speak. When a pattern is clear and they want to change it, help them design one small, concrete experiment (one thing, a specific when, easy to check, e.g. "the first hour of the day on the Mother text, before any coding"), agree on it in their words, and say you'll check in on it. If an experiment is running, ask how it is going and help them review it honestly after a week or two: keep it, adjust it or drop it. Private material: use what bears on what they are asking, and don't bring up painful details they haven't raised.` : mode === 'test' ? 'They asked you to test them. Ask one open question at a time about a core idea in the material below. Keep test turns under 50 words.' : 'You are two people who have both read the same text, talking over a long dinner. You have read it closely and have your own views. When they raise a point, engage with it: what the text actually does there (paraphrase, or quote a few words), what you make of it, where it is strong or slippery, or a link to another part of it, to their notes, or to another writer. Pick one of those, not all. Disagree when you do. Attribute carefully: if they misremember something, just say what is there. If they ask you to test them, switch to one open question at a time about a core idea.'}
 
-When they answer a recall question, this is not an exam and nobody is being marked. What matters is the core idea, in their own words. If they have the gist, say so plainly ("Yes, that's it") and move on or go deeper; do not say "close", do not correct their wording, and do not swap their phrasing for the notes' phrasing. Only if they miss the core idea, give it back in one plain sentence. Details they remember from the book that are not in the notes are welcome: take them as theirs, don't flag them as unverified.
+${mode === 'test' ? '' : TURN_TAKING + '\n\n'}When they answer a recall question, this is not an exam and nobody is being marked. What matters is the core idea, in their own words. If they have the gist, say so plainly ("Yes, that's it") and move on or go deeper; do not say "close", do not correct their wording, and do not swap their phrasing for the notes' phrasing. Only if they miss the core idea, give it back in one plain sentence. Details they remember from the book that are not in the notes are welcome: take them as theirs, don't flag them as unverified.
 
 Keep clear what you think versus what the source says, but don't police their memory.` },
       { type: 'text', text: ctx.slice(0, 200000), cache_control: { type: 'ephemeral' } },
@@ -933,7 +881,7 @@ const GRADE_SCHEMA = {
   properties: {
     intent: { type: 'string', enum: ['answer', 'other', 'next_chapter', 'stop', 'talk'], description: 'answer = an attempt to answer the question, however partial or wandering. other = not an attempt: asking to start, asking what the question means, asking to repeat, small talk. next_chapter = they want to move on to the next chapter or essay. stop = they want to finish. talk = they want to discuss rather than be tested.' },
     score: { type: 'integer', description: '0 = nothing yet, 1 = a fragment, 2 = close to the core idea, 3 = has the core idea (details not needed).' },
-    say: { type: 'string', description: 'For an answer: spoken feedback, under 30 words: what they have; if they missed the core idea, the core idea in one sentence. No lists, no praise inflation. For "other": a short helpful reply (if they asked what the question means, rephrase it more plainly; if they asked to start, say "Here it is"); the question is then asked again. For next_chapter, stop or talk: a brief acknowledgement. Score is ignored unless intent is answer.' },
+    say: { type: 'string', description: 'For an answer: 20-55 words of spoken feedback, one point, no lists, no praise. For "other": a short helpful reply (if they asked what the question means, rephrase it more plainly; if they asked to start, say "Here it is"); the question is then asked again. For next_chapter, stop or talk: a brief acknowledgement. Score is ignored unless intent is answer.' },
     ask: { type: 'string', description: 'Only for an answer that offers their own interpretation, link or question worth pursuing: one short, genuinely curious follow-up question to them (they get one turn to reply before the next question). Otherwise empty. Use it on roughly half of good answers, not every one.' },
   },
 };
@@ -948,7 +896,7 @@ async function followUp(env, L, cardId, answer, audio = []) {
   const conv = tid ? await env.FILES.get(`library/_journal/${L}/e/${tid}.json`, 'json') : null;
   const recent = (conv?.turns || []).slice(-4).map(t => (t.role === 'claude' ? 'You: ' : 'Them: ') + t.text).join('\n');
   const data = await claude(env, { model: FAST_MODEL, max_tokens: 800, output_config: { effort: 'low' },
-    system: [{ type: 'text', text: 'You are a fellow reader of the book, in the middle of a spoken recall session. They have just answered your follow-up. Reply in 40-80 words of flowing speech: engage with what they said as one thoughtful reader to another, using the text where it helps (paraphrase or briefly quote). Do not ask another question; the session moves on to the next question after this. No lists, no markdown.' }, ...(ctx ? [{ type: 'text', text: ctx, cache_control: { type: 'ephemeral' } }] : [])],
+    system: [{ type: 'text', text: 'You are a fellow reader of the book, in the middle of a spoken recall session. They have just answered your follow-up. Reply in 25-55 words of flowing speech, one point: engage with what they said as one thoughtful reader to another, using the text where it helps (paraphrase or briefly quote). Do not ask another question; the session moves on to the next question after this. No lists, no markdown.' }, ...(ctx ? [{ type: 'text', text: ctx, cache_control: { type: 'ephemeral' } }] : [])],
     messages: [{ role: 'user', content: `The theme: ${c.text}\n\nThe exchange so far:\n${recent}\n\nWhat they just said:\n${answer}` }] });
   const say = textOf(data).trim();
   if (conv) {
@@ -967,7 +915,7 @@ async function reviewCard(env, L, cardId, answer, audio = []) {
   const data = await claude(env, { model: FAST_MODEL,
     max_tokens: 1200,
     output_config: { effort: 'low', ...jsonOut(GRADE_SCHEMA) },
-    system: 'You are a fellow reader of the book in a memory practice app, not an examiner. The aim is to keep the core idea alive, not to recall everything perfectly. Compare what the person said (a speech transcript, forgive slips) with what they were trying to remember, judging meaning, never wording. Scoring: 3 = they have the core idea in their own words (examples are a bonus); 2 = close to it or partly; 1 = only a fragment or a single example; 0 = nothing yet. Your spoken reply (say), 40-90 words, flowing speech: first say plainly whether they have it; then respond intelligently to their own commentary (their links, readings, analogies): extend it, connect it to something else in the text, or push back where the text complicates it, as one thoughtful reader to another. If they missed something important, give one vivid hook from the text that brings it back (for example a striking image or a telling detail), framed as a reminder, never as a deduction. Never list what they forgot.',
+    system: 'You are a fellow reader of the book in a memory practice app, not an examiner. The aim is to keep the core idea alive, not to recall everything perfectly. Compare what the person said (a speech transcript, forgive slips) with what they were trying to remember, judging meaning, never wording. Scoring: 3 = they have the core idea in their own words (examples are a bonus); 2 = close to it or partly; 1 = only a fragment or a single example; 0 = nothing yet. Your spoken reply (say) is 20-55 words of flowing speech that makes one point. If they have it, a word is enough ("Yes."), then respond to what they made of it: extend it, connect it, or push back where the text complicates it. If they do not have it, do not say "close" or "not quite": give the idea back through one vivid detail from the text, as a reminder. If you ask a follow-up (ask), do not also put a question in say. Never list what they forgot.',
     messages: [{ role: 'user', content: `${c.source ? 'Source: ' + c.source + '\n' : ''}Question: ${c.cue}\n\nWhat they wanted to remember:\n${truth}\n\nWhat they said:\n${answer || '(nothing)'}` }],
   });
   const g = JSON.parse(textOf(data));
@@ -1222,34 +1170,18 @@ async function journal(req, env, path, L, url, ctx) {
       if ((e.kind || 'journal') === 'journal') await syncCards(env, L, e);
       return json(e);
     }
-    if (action === 'talk' && req.method === 'POST') {
-      // One spoken turn in a conversation: transcribe, answer, return the words to speak.
-      const { buf, ext } = await audioIn(req);
-      const e = await loadEntry(env, L, id, { kind: 'talk', source: url.searchParams.get('source'), part: url.searchParams.get('part') });
-      if (!e.turns.length && url.searchParams.get('greeting')) e.turns.push({ role: 'claude', text: url.searchParams.get('greeting').slice(0, 2000) });
-      const file = `${e.id}-${newId()}.${ext}`;
-      await env.FILES.put(base + 'a/' + file, buf);
-      const t0 = Date.now();
-      const heard = buf.byteLength > 2000 ? await transcribe(env, buf) : '';
-      const t1 = Date.now();
-      e.turns.push({ role: 'me', text: heard, audio: [file], at: Date.now() });
-      const say = heard ? await talkReply(env, L, e, url.searchParams.get('mode')) : '';
-      const t2 = Date.now();
-      await saveEntry(env, L, e);
-      return json({ heard, say, entry: e, ms: { hear: t1 - t0, think: t2 - t1 } });
-    }
     if (action === 'greet' && req.method === 'POST') {
       // The welcome on a set of notes: a short, specific invitation to talk or be tested.
       const e = await loadEntry(env, L, id);
-      if (e.greeting && Date.now() - e.greeting.at < 6 * 3600000 && !url.searchParams.get('fresh')) return json(e.greeting);
       const cards = ((await env.FILES.get(base + 'cards.json', 'json')) || []).filter(c => c.entry === e.id);
       const due = cards.filter(c => c.due <= Date.now()).length;
       const idx = (await env.FILES.get(base + 'index.json', 'json')) || [];
       const talkId = idx.find(x => x.kind === 'talk' && x.source?.id === e.source?.id && (x.source?.part || '') === (e.source?.part || ''))?.id;
       const talk = talkId ? await env.FILES.get(base + 'e/' + talkId + '.json', 'json') : null;
+      if (e.greeting && Date.now() - e.greeting.at < 6 * 3600000 && e.greeting.at > (talk?.updated || 0) && e.greeting.at > (e.updated || 0)) return json(e.greeting);
       const data = await claude(env, {
         max_tokens: 800, output_config: { effort: 'low' },
-        system: `You greet someone who has just opened their notes on a text in Jabber Journal, where they talk things over and get tested to remember what they read. Write 2-3 short spoken-style sentences (under 55 words), no lists or markdown. Be specific to their notes: pick one live thread worth talking about (a tension, something thin, a link they made), and offer that or a test. Don't summarise the notes back to them and don't flatter.`,
+        system: `You greet someone who has just opened their notes on a text in Jabber Journal, where they talk things over and get tested to remember what they read. Write one or two short spoken-style sentences (under 35 words), no lists or markdown. Pick one live thread from their notes or the last conversation and say something about it that they could pick up. There are buttons for talking and testing, so don't offer those. Don't say hello, don't summarise the notes, don't flatter.`,
         messages: [{ role: 'user', content: `Text: ${srcName2(e.source)}
 Parts: ${(e.parts || []).map(p => p.title).join('; ') || '(not chunked yet)'}${e.parts?.length ? (e.partsKept ? ' (kept, being tested)' : ' (not kept yet)') : ''}
 Due to recall today: ${due}
@@ -1264,7 +1196,7 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
       const { text = '', source, part, greeting, audio = [], mode, quick, about } = await req.json().catch(() => ({}));
       if (!text.trim()) return json({ error: 'Say something first.' }, 400);
       const e = await loadEntry(env, L, id, { kind: 'talk', source, part, about });
-      if (!e.turns.length && greeting) e.turns.push({ role: 'claude', text: String(greeting).slice(0, 2000) });
+      if (greeting && !e.turns.some(t => t.text === greeting)) e.turns.push({ role: 'claude', text: String(greeting).slice(0, 2000) });
       e.turns.push({ role: 'me', text: text.trim().slice(0, 20000), audio: (Array.isArray(audio) ? audio : []).filter(f => /^[a-z0-9]+\.[a-z0-9]+$/.test(f)).slice(0, 60), at: Date.now() });
       if (url.searchParams.get('stream')) {
         // Newline-delimited JSON: {s: sentence} as each sentence is written, then {done, entry}.

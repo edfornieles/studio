@@ -38,7 +38,7 @@ MAX_LEN = 160  # Pocket TTS warns above ~50 tokens per chunk
 
 
 def sentences(text):
-    """Split into sentences (same rules as js/chunks.js)."""
+    """Split into sentences."""
     out = []
     for para in re.split(r"\n\s*\n", text):
         para = re.sub(r"\s+", " ", para).strip()

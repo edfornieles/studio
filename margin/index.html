@@ -5,172 +5,111 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Jabber</title>
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f0f0e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Jabber">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" href="/lab/cover.png">
+<link rel="stylesheet" href="/ui.css">
 <style>
-:root {
-  --bg: #f6f4ef; --surface: #ffffff; --raised: #efece5; --ink: #171614; --soft: #6f6a62; --faint: #e3dfd6;
-  --accent: #a8542f; --accent-ink: #ffffff; --shadow: 0 18px 40px rgba(40, 30, 20, .18);
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #0f0f0e; --surface: #1a1918; --raised: #232220; --ink: #f1eee7; --soft: #9a958b; --faint: #2d2b28;
-    --accent: #e08a5c; --accent-ink: #1a1009; --shadow: 0 18px 44px rgba(0, 0, 0, .55); }
-}
-* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
-body { font: 16px/1.45 var(--sans); }
-button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
 img { display: block; }
-svg { display: block; }
-svg:not([fill]) { fill: currentColor; }
 .ic { position: relative; }
 .ic b { position: absolute; font-size: 9px; font-weight: 700; top: 50%; left: 50%; transform: translate(-50%, -38%); line-height: 1; }
-[hidden] { display: none !important; }
 
 /* ---------- library ---------- */
 .home { max-width: 640px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top)) 20px calc(110px + env(safe-area-inset-bottom)); }
-.brand { font-size: 13px; font-weight: 600; letter-spacing: .02em; color: var(--soft); }
-/* Library | Journal: the big headings are the tabs (same in journal/index.html) */
-.tabs { display: flex; gap: 18px; align-items: baseline; margin: 6px 0 22px; }
-.tabs button { font-size: 34px; line-height: 1.1; letter-spacing: -.02em; font-weight: 700; color: var(--faint); }
-.tabs .on { color: var(--ink); }
+body.covered .mini { display: none; }
 .jframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); z-index: 5; }
-.home h1 { font-size: 34px; line-height: 1.1; letter-spacing: -.02em; margin: 6px 0 22px; font-weight: 700; }
 .head { display: flex; align-items: center; justify-content: space-between; }
 .add { width: 40px; height: 40px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; margin-bottom: 16px; }
 .add svg { width: 20px; height: 20px; }
 .prep { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--faint); }
-.prep .ico { width: 44px; height: 44px; border-radius: 8px; background: var(--raised); display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--soft); flex: none; }
+.prep .ico { width: 44px; height: 44px; background: var(--raised); display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--soft); flex: none; }
 .prep .meta { flex: 1; min-width: 0; }
-.prep .t { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prep .t { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prep .c { font-size: 13px; color: var(--soft); }
 .prep .c.fail { color: var(--accent); }
 .prep .x { color: var(--soft); font-size: 13px; padding: 8px; }
 .prep .spin { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; margin-right: 6px; animation: pulse 1.4s ease-in-out infinite; vertical-align: 1px; }
-@keyframes pulse { 50% { opacity: .25; } }
-.field { width: 100%; font: 16px/1.4 var(--sans); padding: 12px; border-radius: 10px; border: 1px solid var(--faint); background: var(--bg); color: var(--ink); }
+.field { width: 100%; font: 16px/1.4 var(--sans); padding: 12px; border: 1px solid var(--faint); background: var(--bg); color: var(--ink); }
 .or { text-align: center; color: var(--soft); font-size: 13px; margin: 18px 0 4px; }
-.filebtn { display: block; width: 100%; margin-top: 10px; padding: 14px; border-radius: 12px; border: 1px dashed var(--soft); text-align: center; font-weight: 600; cursor: pointer; }
-.filebtn input { display: none; }
-.upbar { height: 4px; background: var(--faint); border-radius: 4px; margin-top: 12px; overflow: hidden; }
+.filebtn { display: block; width: 100%; margin-top: 10px; padding: 14px; border: 1px dashed var(--soft); text-align: center; font-weight: 700; cursor: pointer; }
+.upbar { height: 4px; background: var(--faint); margin-top: 12px; overflow: hidden; }
 .upbar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
-.msg { font-size: 13px; color: var(--soft); margin-top: 10px; min-height: 18px; }
-.sorthead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
-.sorts { display: flex; gap: 4px; text-transform: none; letter-spacing: 0; }
-.sorts button { font-size: 12px; font-weight: 600; color: var(--soft); padding: 4px 9px; border-radius: 12px; }
-.sorts button.on { background: var(--raised); color: var(--ink); }
-.label { font-size: 13px; font-weight: 600; color: var(--soft); text-transform: uppercase; letter-spacing: .06em; margin: 30px 0 12px; }
 
-.cover { aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: var(--raised); flex: none; position: relative; }
+.cover { aspect-ratio: 1; overflow: hidden; background: var(--raised); flex: none; position: relative; }
 .cover img { width: 100%; height: 100%; object-fit: cover; object-position: right center; }
-.cover .type { position: absolute; inset: 0; padding: 12% 11%; display: flex; flex-direction: column; justify-content: flex-end; font: 600 15px/1.15 var(--serif); }
+.cover .type { position: absolute; inset: 0; padding: 9% 9%; background: var(--cover); color: #fff; font: 700 17px/1.08 var(--sans); letter-spacing: -.02em; }
 
-.continue { display: flex; gap: 16px; align-items: center; background: var(--surface); border-radius: 16px; padding: 14px; width: 100%; text-align: left; box-shadow: 0 1px 0 var(--faint); }
+.continue { display: flex; gap: 16px; align-items: center; padding: 0; width: 100%; text-align: left; }
 .continue .cover { width: 104px; }
 .continue .meta { flex: 1; min-width: 0; }
-.continue .t { font-weight: 600; font-size: 17px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.continue .t { font-weight: 700; font-size: 20px; line-height: 1.12; letter-spacing: -.02em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .continue .c { font-size: 13px; color: var(--soft); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bar { height: 3px; background: var(--faint); border-radius: 3px; margin-top: 10px; overflow: hidden; }
-.bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.bar { height: 3px; background: var(--faint); margin-top: 10px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); }
 .left { font-size: 12px; color: var(--soft); margin-top: 6px; font-variant-numeric: tabular-nums; }
 .round { width: 48px; height: 48px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; flex: none; }
 .round svg { width: 20px; height: 20px; }
 
 .titles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 22px 16px; }
 .title-card { text-align: left; }
-.title-card .t { font-size: 14px; font-weight: 600; margin-top: 9px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.title-card .t { font-size: 14px; font-weight: 700; margin-top: 9px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .title-card .a { font-size: 12px; color: var(--soft); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.empty { margin-top: 18vh; font: 20px/1.5 var(--serif); color: var(--soft); }
-.foot { margin-top: 44px; font-size: 12px; color: var(--soft); }
+.empty { margin-top: 18vh; font: 20px/1.5 var(--sans); color: var(--soft); }
 .foot a { color: var(--soft); }
 
 /* ---------- mini player ---------- */
-.mini { position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); max-width: 620px; margin: 0 auto; display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 8px; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); }
-.mini .cover { width: 46px; border-radius: 6px; }
+.mini { z-index: 6; position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); max-width: 620px; margin: 0 auto; display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 8px; background: var(--surface); border-top: 4px solid var(--ink); box-shadow: 0 0 0 1px var(--faint); }
+.mini .cover { width: 46px; }
+.mini .cover .type { text-align: left; font-size: 7px; letter-spacing: 0; padding: 5px; }
 .mini .meta { flex: 1; min-width: 0; text-align: left; }
 .mini .t, .mini .c { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mini .t { font-size: 14px; font-weight: 600; }
+.mini .t { font-size: 14px; font-weight: 700; }
 .mini .c { font-size: 12px; color: var(--soft); }
 .mini .ic { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 50%; }
 .mini .ic svg { width: 24px; height: 24px; }
-.mini .prog { position: absolute; left: 14px; right: 14px; bottom: 3px; height: 2px; background: var(--faint); border-radius: 2px; overflow: hidden; }
+.mini .prog { position: absolute; left: 14px; right: 14px; bottom: 3px; height: 2px; background: var(--faint); overflow: hidden; }
 .mini .prog i { display: block; height: 100%; background: var(--ink); }
 
 /* ---------- player ---------- */
 .player { position: fixed; inset: 0; background: var(--bg); overflow-y: auto; transform: translateY(100%); transition: transform .32s cubic-bezier(.2, .8, .2, 1); z-index: 10; }
 .player.open { transform: none; }
 .pwrap { max-width: 520px; margin: 0 auto; min-height: 100%; padding: calc(8px + env(safe-area-inset-top)) 24px calc(20px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
-.ptop { display: flex; align-items: center; justify-content: space-between; height: 48px; }
-.ptop .ic { width: 44px; height: 44px; display: grid; place-items: center; color: var(--soft); }
-.ptop .ic svg { width: 24px; height: 24px; }
-.ptop .pdf { min-width: 44px; height: 30px; padding: 0 10px; display: grid; place-items: center; border: 1px solid var(--faint); border-radius: 15px; font-size: 12px; font-weight: 650; letter-spacing: .04em; color: var(--ink); text-decoration: none; }
-.ptop .where { font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
-.art { width: min(68vw, 300px, 31svh); margin: 6px auto 0; box-shadow: var(--shadow); border-radius: 10px; }
-.ptitle { text-align: center; margin-top: 16px; }
-.ptitle .chap { font-size: 18px; font-weight: 650; line-height: 1.3; letter-spacing: -.01em; }
+.ptop .pdf { min-width: 44px; height: 30px; padding: 0 10px; display: grid; place-items: center; border: 1px solid var(--ink); font-size: 12px; font-weight: 700; letter-spacing: .04em; color: var(--ink); text-decoration: none; }
+.art { width: min(100%, 33svh); margin: 6px 0 0; }
+.ptitle { text-align: left; margin-top: 16px; }
+.ptitle .chap { font-size: 22px; font-weight: 700; line-height: 1.12; letter-spacing: -.025em; }
 .ptitle .book { font-size: 14px; color: var(--soft); margin-top: 4px; }
-.flag { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--accent); font-weight: 600; }
-.line { margin: 12px auto 0; max-width: 34em; min-height: 4.6em; text-align: center; font: 16px/1.5 var(--serif); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; color: var(--soft); }
-.notice { margin: 12px auto 0; max-width: 30em; text-align: center; font-size: 14px; color: var(--accent); font-weight: 600; }
-.pacts { margin-top: 8px; font-size: 13px; color: var(--soft); }
-.pacts button { color: var(--soft); font-weight: 600; padding: 4px 6px; }
-.pacts i { font-style: normal; opacity: .5; }
-.reflect-prompt { display: block; margin: 8px auto 0; font-size: 13px; font-weight: 600; color: var(--accent); }
-.sumtext { font: 16px/1.6 var(--serif); margin: 10px 0 0; }
+.flag { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--accent); font-weight: 700; }
+.line { margin: 12px 0 0; max-width: 34em; min-height: 4.6em;  font: 16px/1.5 var(--sans); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; color: var(--soft); }
+.notice { margin: 12px 0 0; max-width: 30em; font-size: 14px; color: var(--accent); font-weight: 700; }
+.pacts { margin-top: 10px; display: flex; gap: 16px; font-size: 14px; }
+.pacts button { color: var(--ink); font-weight: 700; padding: 4px 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.notes-prompt { display: block; margin: 8px 0 0; font-size: 13px; font-weight: 700; color: var(--accent); }
+.sumtext { font: 16px/1.6 var(--sans); margin: 10px 0 0; }
 .ideas { margin: 12px 0 0; padding-left: 18px; font-size: 14px; line-height: 1.5; }
 .ideas li { margin: 6px 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.chips span { font-size: 12px; padding: 5px 10px; border-radius: 14px; background: var(--raised); }
-.reflect { position: fixed; inset: 0; background: var(--bg); z-index: 15; transform: translateY(100%); transition: transform .3s cubic-bezier(.2, .8, .2, 1); display: flex; flex-direction: column; }
-.reflect.open { transform: none; }
-.rwrap { flex: 1; overflow-y: auto; max-width: 640px; width: 100%; margin: 0 auto; padding: calc(8px + env(safe-area-inset-top)) 20px 16px; }
-.reflect .ptop .ic { width: 44px; height: 44px; display: grid; place-items: center; color: var(--soft); }
-.reflect .ptop .ic svg { width: 24px; height: 24px; }
-.savenote { font-size: 13px; font-weight: 650; padding: 7px 12px; border-radius: 15px; border: 1px solid var(--faint); }
-.rfchap { font-size: 17px; font-weight: 650; text-align: center; margin-top: 4px; line-height: 1.3; }
-.modes { display: flex; gap: 6px; justify-content: center; margin: 14px 0 4px; }
-.modes button { font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: 16px; color: var(--soft); background: var(--raised); }
-.modes button.on { background: var(--ink); color: var(--bg); }
-.rfsum { margin-top: 12px; font-size: 14px; color: var(--soft); }
-.rfsum summary { cursor: pointer; font-weight: 600; list-style: none; }
-.rfsum summary::-webkit-details-marker { display: none; }
-.rfsum summary::after { content: " ↓"; }
-.rfsum[open] summary::after { content: " ↑"; }
-.rfsum p { font: 15px/1.55 var(--serif); color: var(--ink); }
-.thread { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
-.msg-ai, .msg-me { max-width: 88%; padding: 10px 13px; border-radius: 14px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
-.msg-ai { align-self: flex-start; background: var(--surface); font-family: var(--serif); font-size: 16px; }
-.msg-me { align-self: flex-end; background: var(--ink); color: var(--bg); }
-.msg-ai .qt { color: var(--accent); text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; font: inherit; text-align: left; }
-.hint { color: var(--soft); font-size: 14px; text-align: center; margin: 18px 10px; line-height: 1.5; }
-.typing { align-self: flex-start; color: var(--soft); font-size: 13px; }
-.composer { display: flex; gap: 8px; align-items: flex-end; max-width: 640px; width: 100%; margin: 0 auto; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--faint); background: var(--bg); }
-.composer textarea { flex: 1; resize: none; max-height: 30svh; font: 16px/1.4 var(--sans); padding: 10px 12px; border-radius: 18px; border: 1px solid var(--faint); background: var(--surface); color: var(--ink); }
-.composer button { width: 40px; height: 40px; border-radius: 50%; background: var(--ink); color: var(--bg); font-size: 18px; font-weight: 700; flex: none; }
+.chips span { font-size: 12px; padding: 5px 10px; background: var(--raised); }
+
 .notesec { margin-top: 16px; }
-.notesec h3 { font-size: 12px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--soft); margin: 0 0 6px; }
+.notesec h3 { font-size: 12px; font-weight: 700;   color: var(--soft); margin: 0 0 6px; }
 .notesec ul { margin: 0; padding-left: 18px; font-size: 15px; line-height: 1.5; }
 .notesec li { margin: 5px 0; }
-.notesec .yours li { font-family: var(--serif); font-size: 16px; }
-.describe { display: block; margin: 10px auto 0; padding: 8px 16px; border: 1px solid var(--accent); color: var(--accent); border-radius: 20px; font-size: 14px; font-weight: 600; }
-.panel-text { margin: 14px 0 0; padding: 14px 16px; background: var(--surface); border-radius: 12px; font: 15px/1.55 var(--serif); white-space: pre-wrap; }
-.panel-text small { display: block; font: 600 11px/1.3 var(--sans); letter-spacing: .07em; text-transform: uppercase; color: var(--accent); margin-bottom: 6px; }
+.describe { display: block; margin: 10px 0 0; padding: 8px 16px; border: 1px solid var(--accent); color: var(--accent); font-size: 14px; font-weight: 700; }
+.panel-text { margin: 14px 0 0; padding: 14px 16px; background: var(--surface); font: 15px/1.55 var(--sans); white-space: pre-wrap; }
+.panel-text small { display: block; font: 700 11px/1.3 var(--sans);   color: var(--accent); margin-bottom: 6px; }
 
 .scrub { margin-top: auto; padding-top: 12px; }
 .track { position: relative; height: 26px; touch-action: none; cursor: pointer; }
-.track::before { content: ""; position: absolute; left: 0; right: 0; top: 11px; height: 4px; background: var(--faint); border-radius: 4px; }
-.track .fill { position: absolute; left: 0; top: 11px; height: 4px; background: var(--ink); border-radius: 4px; width: 0; }
-.track .knob { position: absolute; top: 6px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--ink); left: 0; }
+.track::before { content: ""; position: absolute; left: 0; right: 0; top: 11px; height: 4px; background: var(--faint); }
+.track .fill { position: absolute; left: 0; top: 11px; height: 4px; background: var(--ink); width: 0; }
+.track .knob { position: absolute; top: 6px; width: 4px; height: 14px; margin-left: -2px; background: var(--accent); left: 0; }
 .times { display: flex; justify-content: space-between; font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums; }
-.booktime { text-align: center; font-size: 12px; color: var(--soft); margin-top: 2px; }
+.booktime { font-size: 12px; color: var(--soft); margin-top: 2px; }
 
 .controls { display: flex; justify-content: space-between; align-items: center; margin: 8px 4px 0; }
 .controls .ic { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; color: var(--ink); position: relative; }
@@ -178,30 +117,17 @@ svg:not([fill]) { fill: currentColor; }
 .controls .ic.sm svg { width: 24px; height: 24px; color: var(--soft); }
 .controls .ic:active { background: var(--raised); }
 .big { width: 70px; height: 70px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; }
-.big svg { width: 30px; height: 30px; }
-.big:active { transform: scale(.96); }
 
 .tools { display: flex; justify-content: space-around; margin-top: 14px; }
 .tools button { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; color: var(--soft); min-width: 64px; }
 .tools svg { width: 22px; height: 22px; color: var(--ink); }
-.tools .val { font-size: 12px; color: var(--ink); font-weight: 600; height: 22px; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+.tools .val { font-size: 12px; color: var(--ink); font-weight: 700; height: 22px; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
 .tools .on svg, .tools .on .val { color: var(--accent); }
 
 /* ---------- sheets ---------- */
-.scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: 20; opacity: 0; pointer-events: none; transition: opacity .2s; }
-.scrim.open { opacity: 1; pointer-events: auto; }
-.sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 640px; margin: 0 auto; max-height: 82svh; overflow-y: auto; background: var(--surface); border-radius: 18px 18px 0 0; z-index: 21; padding: 10px 20px calc(24px + env(safe-area-inset-bottom)); transform: translateY(105%); transition: transform .28s cubic-bezier(.2, .8, .2, 1); }
-.sheet.open { transform: none; }
-.sheet .grab { width: 38px; height: 5px; border-radius: 3px; background: var(--faint); margin: 0 auto 12px; }
-.sheet h2 { font-size: 17px; margin: 0 0 6px; }
-.sheet .sub { font-size: 13px; color: var(--soft); margin-bottom: 8px; }
-.rows { list-style: none; margin: 0; padding: 0; }
-.rows button { width: 100%; display: flex; gap: 12px; align-items: baseline; justify-content: space-between; padding: 13px 0; border-bottom: 1px solid var(--faint); text-align: left; font-size: 15px; line-height: 1.35; }
+.sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 640px; margin: 0 auto; max-height: 82svh; overflow-y: auto; background: var(--surface); z-index: 21; padding: 10px 20px calc(24px + env(safe-area-inset-bottom)); transform: translateY(105%); transition: transform .28s cubic-bezier(.2, .8, .2, 1); }
 .rows .n { color: var(--soft); font-size: 13px; width: 26px; flex: none; font-variant-numeric: tabular-nums; }
-.rows .x { flex: 1; min-width: 0; }
 .rows .x small { display: block; color: var(--soft); font-size: 13px; margin-top: 2px; }
-.rows .x .mk { color: var(--accent); font-size: 12px; font-weight: 600; }
-.rows .d { color: var(--soft); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rows .on button { color: var(--accent); }
 .rows .on .n, .rows .on .d { color: var(--accent); }
 .rows .wait button { opacity: .45; cursor: default; }
@@ -209,9 +135,9 @@ svg:not([fill]) { fill: currentColor; }
 .title-card .bar { margin-top: 8px; }
 .rows .del { color: var(--soft); font-size: 13px; padding: 0 0 0 10px; flex: none; }
 .rows .sel button::after { content: "✓"; color: var(--accent); }
-.primary { width: 100%; margin-top: 14px; padding: 14px; border-radius: 12px; background: var(--ink); color: var(--bg); font-weight: 600; }
-.note-in { width: 100%; margin-top: 10px; font: 15px/1.45 var(--sans); padding: 10px 12px; border-radius: 10px; border: 1px solid var(--faint); background: var(--bg); color: var(--ink); min-height: 70px; resize: vertical; }
+.note-in { width: 100%; margin-top: 10px; font: 15px/1.45 var(--sans); padding: 10px 12px; border: 1px solid var(--faint); background: var(--bg); color: var(--ink); min-height: 70px; resize: vertical; }
 pre { font: 11px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; max-height: 50svh; overflow: auto; color: var(--soft); }
+.art .type { font-size: 30px; line-height: 1.02; letter-spacing: -.035em; }
 </style>
 </head>
 <body>
@@ -221,7 +147,7 @@ pre { font: 11px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word
   <div class="head"><nav class="tabs"><button class="on">Library</button><button id="journalTab">Journal</button></nav><button class="add" id="addBtn" aria-label="Add a link or PDF" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
   <div id="inboxBox"></div>
   <div id="libbody"></div>
-  <div class="foot"><button id="openSettings">Settings</button> · <button id="openLog">Playback log</button> · <a href="/lab/">Lock-screen test</a></div>
+  <div class="foot"><button id="openSettings">Settings</button> · <button id="openLog">Playback log</button></div>
 </main>
 
 <button class="mini" id="mini" hidden aria-label="Open player">
@@ -244,10 +170,10 @@ pre { font: 11px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word
       <div class="chap" id="chap"></div>
       <div class="book" id="bookName"></div>
       <span class="flag" id="flag" hidden>◆ Mother suggestion · tap for note</span>
-      <div class="pacts"><button id="sumBtn">Summary</button><i>·</i><button id="noteBtn">Notes</button><button id="reflectBtn" hidden></button><button id="talkBtn" hidden></button></div>
+      <div class="pacts"><button id="sumBtn">Summary</button><button id="noteBtn">Notes</button></div>
     </div>
     <p class="notice" id="notice" role="status" hidden></p>
-    <button class="reflect-prompt" id="reflectPrompt" hidden></button>
+    <button class="notes-prompt" id="notesPrompt" hidden></button>
     <p class="line" id="line"></p>
     <button class="describe" id="describe" hidden>Describe this image</button>
     <div class="panel-text" id="panel" hidden></div>
@@ -270,19 +196,6 @@ pre { font: 11px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word
       <button id="markBtn"><span id="markIc"></span>Bookmarks</button>
     </div>
   </div>
-</section>
-
-<section class="reflect" id="reflect" aria-label="Reflect">
-  <div class="rwrap">
-    <div class="ptop"><button class="ic" id="rfClose" aria-label="Close"></button><span class="where">Reflect</span><button class="savenote" id="rfSave">Save note</button></div>
-    <div class="rfchap" id="rfChap"></div>
-    <div class="modes" role="tablist">
-      <button data-mode="discuss" role="tab">Discuss</button><button data-mode="rephrase" role="tab">In my words</button><button data-mode="quiz" role="tab">Quiz me</button>
-    </div>
-    <details class="rfsum" id="rfSum"><summary>What you just heard</summary><p id="rfSumText">…</p></details>
-    <div class="thread" id="thread"></div>
-  </div>
-  <div class="composer"><textarea id="rfIn" rows="1" placeholder="Type or dictate…"></textarea><button id="rfSend" aria-label="Send">↑</button></div>
 </section>
 
 <div class="scrim" id="scrim"></div>
@@ -527,10 +440,10 @@ function renderLibrary() {
     const meta = document.createElement('div'); meta.className = 'meta';
     const pos = posOf(cont.id) || { idx: firstListenable(man), t: 0 };
     const pr = bookProgress(man, pos, prog(cont.id));
-    const sec = man.sections[pos.idx] || man.sections[0];
-    meta.innerHTML = `<div class="t"></div><div class="c"></div><div class="bar"><i style="width:${(pr.frac * 100).toFixed(1)}%"></i></div><div class="left">${listenedOf(cont.id) > 60 ? human(listenedOf(cont.id)) + ' listened · ' : ''}${human(pr.left)} left${man.sections.some(s => !s.file) ? ' · still generating' : ''}</div>`;
+    const sec = man.sections[pos.idx] || man.sections[0], rate = store.get('jabber-rate', 1); // same sum as the player's
+    meta.innerHTML = `<div class="t"></div><div class="c"></div><div class="bar"><i style="width:${(pr.frac * 100).toFixed(1)}%"></i></div><div class="left">${listenedOf(cont.id) > 60 ? human(listenedOf(cont.id)) + ' listened · ' : ''}${human(pr.left / rate)} left${rate !== 1 ? ` at ${rate}×` : ''}${man.sections.some(s => !s.file) ? ' · still generating' : ''}</div>`;
     meta.querySelector('.t').textContent = shortTitle(man.title);
-    meta.querySelector('.c').textContent = sec.title;
+    meta.querySelector('.c').textContent = man.sections.length === 1 ? man.author || '' : sec.title;
     const pb = document.createElement('span'); pb.className = 'round'; pb.innerHTML = I.play; pb.setAttribute('aria-label', 'Play');
     pb.onclick = e => { e.stopPropagation(); if (book?.id !== cont.id) openBook(cont.id, { show: false }); play(); };
     card.onclick = () => openBook(cont.id, { show: true });
@@ -715,7 +628,9 @@ function openBook(id, { show }) {
     select(start.idx, start.t);
     setRate(store.get('jabber-rate', 1));
     coverEl(book, $('art')); coverEl(book, $('miniCover'));
-    $('bookName').textContent = shortTitle(m.title) + (m.author ? ' · ' + m.author.replace(/^Edited by /, '') : '');
+    const by = (m.author || '').replace(/^Edited by /, '');
+    // a single essay's chapter has the same name as the book: don't say it twice
+    $('bookName').textContent = m.sections.length === 1 ? by || 'About this text' : shortTitle(m.title) + (by ? ' · ' + by : '');
     loadSummaryLines();
     $('mini').hidden = false;
   }
@@ -739,8 +654,8 @@ function select(i, t = 0) {
   } else pendingSeek = null;
   $('chap').textContent = s.title;
   $('miniTitle').textContent = shortTitle(m.title);
-  $('miniChap').textContent = s.title;
-  $('where').textContent = `Chapter ${i + 1} of ${m.sections.length}`;
+  $('miniChap').textContent = m.sections.length === 1 ? m.author || '' : s.title;
+  $('where').textContent = m.sections.length === 1 ? '' : `Chapter ${i + 1} of ${m.sections.length}`;
   const notes = s.kind === 'notes' ? [] : notesFor(s);
   $('flag').hidden = !notes.length;
   $('panel').hidden = true;
@@ -781,7 +696,7 @@ audio.addEventListener('ended', () => {
   if (describing) { endDescription(); return; }
   log(`ended ${m.sections[idx].id} (locked: ${document.hidden})`);
   prog(book.id).done[m.sections[idx].id] = true; endSession(); syncProgress(book.id);
-  offerReflect(idx);
+  offerNotes(idx);
   if (sleepEndOfChapter) { sleepEndOfChapter = false; setSleepLabel(); wantPlaying = false; log('sleep: end of chapter'); return; }
   const n = nextReady(idx);
   if (n >= 0) { select(n); play(); log('hand-over → ' + m.sections[n].id); }
@@ -1044,7 +959,6 @@ $('markBtn').onclick = () => openSheet(el => {
     });
     el.append(ul);
   }
-  notesSection(el);
   saveLocal(book.id);
   const hist = prog(book.id).history.filter(x => x.to - x.from >= 5).slice(-40).reverse();
   if (hist.length) {
@@ -1056,7 +970,7 @@ $('markBtn').onclick = () => openSheet(el => {
   }
 });
 
-// ---------- summaries, overview, Reflect & notes ----------
+// ---------- summaries & overview ----------
 // Summaries and conversations come from Claude via the Worker (owner's API key).
 let sumLines = {};
 const enc = encodeURIComponent;
@@ -1079,8 +993,8 @@ function summarySheet(i = idx) {
     addText(el, 'h2', '', s.title);
     addText(el, 'div', 'sub', 'Chapter summary');
     const p = addText(el, 'p', 'sumtext', 'Writing the summary…');
-    const btn = addText(el, 'button', 'primary', 'Reflect on this chapter');
-    btn.onclick = () => { closeSheet(); openReflect(i); };
+    const btn = addText(el, 'button', 'primary', 'Talk about it');
+    btn.onclick = () => { closeSheet(); openNotes(); };
     try {
       const d = await getJSON(`/library/_ai/summary/${enc(book.id)}/${s.id}${q}`);
       p.textContent = d.summary;
@@ -1106,144 +1020,22 @@ function aboutSheet() {
       if (d.themes?.length) { const sec = addText(el, 'div', 'notesec', ''); addText(sec, 'h3', '', 'Themes'); const c = addText(sec, 'div', 'chips', ''); d.themes.forEach(t => addText(c, 'span', '', t)); }
       if (d.map?.length) { const sec = addText(el, 'div', 'notesec', ''); addText(sec, 'h3', '', 'Map of the book'); const ul = addText(sec, 'ul', 'rows', ''); d.map.forEach(x => row(ul, { text: x.part, sub: x.line })); }
     } catch (e) { p.textContent = aiError(e); }
-    notesSection(el);
-  });
+    });
 }
 $('bookName').onclick = aboutSheet;
 $('bookName').style.cursor = 'pointer';
 
-// Reflect: a conversation per chapter and mode, kept on this device until saved as a note.
-let rf = null;
-const rfKey = (sid, mode) => `jabber-reflect-${book.id}-${sid}-${mode}`;
-const HINTS = {
-  discuss: 'What struck you, puzzled you or annoyed you? Start anywhere.',
-  rephrase: 'Explain the chapter in your own words. You’ll hear what you caught and what you missed, then try again.',
-  quiz: 'Answer a few questions on the key ideas, in your own words.',
-};
-function openReflect(i = idx, mode = 'discuss') {
-  const s = m.sections[i];
-  rf = { i, sid: s.id, title: s.title, mode };
-  $('rfChap').textContent = s.title;
-  $('rfSumText').textContent = 'Loading…';
-  getJSON(`/library/_ai/summary/${enc(book.id)}/${s.id}${q}`).then(d => { $('rfSumText').textContent = d.summary; }).catch(e => { $('rfSumText').textContent = aiError(e); });
-  setMode(mode);
-  $('reflect').classList.add('open');
-  $('reflectPrompt').hidden = true;
-}
-function setMode(mode) {
-  rf.mode = mode;
-  rf.msgs = store.get(rfKey(rf.sid, mode), []);
-  document.querySelectorAll('.modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
-  renderThread();
-}
-document.querySelectorAll('.modes button').forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
-function jumpToQuote(quote) {
-  const sec = m.sections[rf.i], norm = t => t.toLowerCase().replace(/[^a-z0-9 ]+/g, '').replace(/\s+/g, ' ').trim();
-  const qn = norm(quote).slice(0, 60);
-  const hit = (sec.sentences || []).find(x => norm(x.text).includes(qn)) || (sec.sentences || []).find(x => qn.includes(norm(x.text).slice(0, 40)));
-  if (!hit) return;
-  $('reflect').classList.remove('open');
-  describing = null; select(rf.i, hit.start); openPlayer(); play();
-}
-function renderThread() {
-  const th = $('thread');
-  th.replaceChildren();
-  if (!rf.msgs.length) {
-    addText(th, 'p', 'hint', HINTS[rf.mode]);
-    if (rf.mode === 'quiz') { const b = addText(th, 'button', 'primary', 'Start'); b.onclick = () => rfSend('Quiz me on this chapter.'); }
-  }
-  for (const msg of rf.msgs) {
-    const b = document.createElement('div');
-    b.className = msg.role === 'assistant' ? 'msg-ai' : 'msg-me';
-    if (msg.role === 'assistant') {
-      // Quotes from the text become links back into the audio.
-      String(msg.content).split(/(“[^”]{12,}”)/).forEach(part => {
-        if (/^“[^”]{12,}”$/.test(part)) { const q2 = document.createElement('button'); q2.className = 'qt'; q2.textContent = part; q2.onclick = () => jumpToQuote(part.slice(1, -1)); b.append(q2); }
-        else b.append(part);
-      });
-    } else b.textContent = msg.content;
-    th.append(b);
-  }
-  if (rf.busy) addText(th, 'div', 'typing', 'Thinking…');
-  if (rf.error) addText(th, 'div', 'typing', rf.error);
-  requestAnimationFrame(() => { const w = document.querySelector('.rwrap'); w.scrollTop = w.scrollHeight; });
-}
-async function rfSend(text) {
-  if (!text.trim() || rf.busy) return;
-  rf.msgs.push({ role: 'user', content: text.trim() });
-  rf.busy = true; rf.error = '';
-  store.set(rfKey(rf.sid, rf.mode), rf.msgs);
-  renderThread();
-  try {
-    const r = await fetch('/library/_ai/chat' + q, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ book: book.id, sid: rf.sid, mode: rf.mode, messages: rf.msgs }) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(r.status === 412 ? 'HTTP 412' : (d.error || 'HTTP ' + r.status));
-    rf.msgs.push({ role: 'assistant', content: d.reply });
-    store.set(rfKey(rf.sid, rf.mode), rf.msgs);
-  } catch (e) { rf.error = aiError(e); }
-  rf.busy = false;
-  renderThread();
-}
-$('rfSend').onclick = () => { const v = $('rfIn').value; $('rfIn').value = ''; $('rfIn').style.height = ''; rfSend(v); };
-$('rfIn').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, 220) + 'px'; });
-$('rfIn').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('rfSend').click(); });
-$('rfClose').onclick = () => $('reflect').classList.remove('open');
-$('rfClose').innerHTML = I.down;
-$('reflectBtn').onclick = () => openReflect(idx);
-$('rfSave').onclick = async () => {
-  if (!rf.msgs.some(x => x.role === 'user')) { rf.error = 'Say something first, then save it as a note.'; renderThread(); return; }
-  $('rfSave').textContent = 'Saving…';
-  try {
-    const r = await fetch('/library/_ai/note' + q, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ book: book.id, sid: rf.sid, mode: rf.mode, chapter: rf.title, messages: rf.msgs }) });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
-    store.set(rfKey(rf.sid, rf.mode), []);
-    rf.msgs = [];
-    renderThread();
-    showNote(d);
-  } catch (e) { rf.error = aiError(e); renderThread(); }
-  $('rfSave').textContent = 'Save note';
-};
-
-// After a chapter ends, offer (quietly) to reflect on it.
+// After a chapter ends, offer (quietly) to talk about it while it's fresh.
 let promptTimer = 0;
-function offerReflect(i) {
+function offerNotes(i) {
   const s = m.sections[i];
   if (!s || s.kind === 'notes') return;
-  const b = $('reflectPrompt');
-  b.textContent = `Reflect on “${s.title.length > 40 ? s.title.slice(0, 38) + '…' : s.title}”`;
+  const b = $('notesPrompt');
+  b.textContent = 'Talk about it while it’s fresh';
   b.hidden = false;
-  b.onclick = () => openReflect(i);
+  b.onclick = () => { b.hidden = true; openNotes(); };
   clearTimeout(promptTimer);
   promptTimer = setTimeout(() => { b.hidden = true; }, 5 * 60000);
-}
-
-// Notes
-function showNote(n) {
-  openSheet(el => {
-    el.innerHTML = '';
-    addText(el, 'h2', '', n.title);
-    addText(el, 'div', 'sub', `${n.chapter} · ${when(Date.parse(n.date))}`);
-    listSection(el, 'In your words', n.yourWords, 'yours');
-    listSection(el, 'Key ideas', n.ideas);
-    listSection(el, 'Open questions', n.questions);
-    if (n.quotes?.length) {
-      const sec = addText(el, 'div', 'notesec', ''); addText(sec, 'h3', '', 'From the text');
-      const ul = addText(sec, 'ul', '', '');
-      n.quotes.forEach(qt => { const li = addText(ul, 'li', '', ''); const b = document.createElement('button'); b.className = 'qt'; b.style.cssText = 'text-align:left;color:var(--accent)'; b.textContent = `“${qt}”`; b.onclick = () => { closeSheet(); const i = m.sections.findIndex(x => x.id === n.sid); if (i >= 0) { rf = { i, sid: n.sid }; jumpToQuote(qt); } }; li.append(b); });
-    }
-    const del = addText(el, 'button', 'filebtn', 'Delete note'); del.style.borderStyle = 'solid';
-    del.onclick = async () => { if (!confirm('Delete this note?')) return; await fetch(`/library/_ai/notes/${enc(book.id)}/${n.id}${q}`, { method: 'DELETE' }); closeSheet(); };
-  });
-}
-async function notesSection(el) {
-  let notes = [];
-  try { notes = await getJSON(`/library/_ai/notes/${enc(book.id)}${q}`); } catch { return; }
-  if (!notes.length) return;
-  const h = addText(el, 'div', 'label', `Notes · ${notes.length}`);
-  const ul = addText(el, 'ul', 'rows', '');
-  [...notes].reverse().forEach(n => row(ul, { text: n.title, sub: `${n.chapter} · ${when(Date.parse(n.date))}`, onclick: () => showNote(n) }));
-  return h;
 }
 
 $('openSettings').onclick = () => openSheet(async el => {
@@ -1290,54 +1082,58 @@ $('openLog').onclick = () => openSheet(el => {
 document.addEventListener('keydown', e => {
   if (e.target.closest('textarea, input')) return;
   if (e.key === ' ' && m) { e.preventDefault(); audio.paused ? play() : pause(); }
-  if (e.key === 'Escape') { closeSheet(); if ($('reflect').classList.contains('open')) $('reflect').classList.remove('open'); else closePlayer(); }
+  if (e.key === 'Escape') { closeSheet(); closePlayer(); }
 });
 
 log('--- open · home screen: ' + !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches));
 loadLibrary();
 
 // ---------- Journal tab ----------
-// The journal (journal/index.html) runs in an iframe on top of the library, so
-// the book keeps playing while you take notes or talk. They talk by postMessage.
+// The journal (journal/index.html) runs in an iframe on top of the library, so the book keeps
+// playing while you take notes or talk. They talk by postMessage. The mini player and the full
+// player belong to this page and sit above the journal too, so there is only ever one of each.
 const jf = $('journal');
 let jfReady = false, jfQueue = [];
+let tabNow = 'library', notesFrom = null; // notesFrom: the tab the player was over when Notes was opened from it
+function loadJournal() { if (!jf.src) jf.src = '/journal/'; }
 function toJournal(msg) { if (jfReady) jf.contentWindow.postMessage({ jabber: true, ...msg }, location.origin); else jfQueue.push(msg); }
-jf.onload = () => { jfReady = true; jfQueue.splice(0).forEach(toJournal); sendNowPlaying(); };
+jf.onload = () => { if (!jf.src) return; jfReady = true; sendNowPlaying(); jfQueue.splice(0).forEach(toJournal); };
 function showTab(tab) {
   const j = tab === 'journal';
-  if (j && !jf.src) jf.src = '/journal/';
+  tabNow = tab;
+  loadJournal();
   jf.hidden = !j;
   document.body.style.overflow = j ? 'hidden' : '';
+  document.body.classList.toggle('covered', false);
   store.set('jabber-tab', tab);
-  if (j) { toJournal({ type: 'shown' }); sendNowPlaying(); } else renderLibrary();
+  if (j) { toJournal({ type: 'shown' }); sendNowPlaying(); }
 }
 function sendNowPlaying() {
   if (!jfReady) return;
-  toJournal({ type: 'nowplaying', state: book && m ? { book: book.id, title: shortTitle(m.title), chapTitle: m.sections[idx]?.title || '', playing: !audio.paused } : null });
+  toJournal({ type: 'nowplaying', state: book && m ? { book: book.id, title: shortTitle(m.title), playing: !audio.paused } : null });
 }
 $('journalTab').onclick = () => showTab('journal');
-$('noteBtn').onclick = () => {
+// Notes on what you're listening to (always the whole text). Closing them brings you back to the player.
+function openNotes() {
   if (!book) return;
-  closePlayer(); showTab('journal');
-  toJournal({ type: 'note', whole: true, source: 'book:' + book.id, title: shortTitle(m.title) }); // notes are on the whole text
-};
-// Talk about the ideas of what you're listening to, out loud, in the journal's voice view.
-$('talkBtn').onclick = () => {
-  if (!book) return;
-  pause(); closePlayer(); showTab('journal');
-  const many = m.sections.length > 3;
-  toJournal({ type: 'talk', source: 'book:' + book.id, title: shortTitle(m.title), author: m.author || '', part: many ? m.sections[idx]?.title || '' : '' });
-};
+  notesFrom = tabNow;
+  showTab('journal');
+  toJournal({ type: 'note', source: 'book:' + book.id, title: shortTitle(m.title) });
+  $('player').classList.remove('open');
+}
+$('noteBtn').onclick = openNotes;
 addEventListener('message', ev => {
   if (ev.origin !== location.origin || !ev.data?.jabber) return;
   const d = ev.data;
   if (d.type === 'tab') showTab(d.tab);
   if (d.type === 'pause') pause();
-  if (d.type === 'toggle') (audio.paused ? play() : pause());
-  if (d.type === 'open-book') { showTab('library'); if (manifests[d.book]) openBook(d.book, { show: true }); }
+  if (d.type === 'cover') document.body.classList.toggle('covered', d.on && tabNow === 'journal'); // a page is open in the journal: no mini player over it
+  if (d.type === 'back') { openPlayer(); const to = notesFrom || 'library'; notesFrom = null; setTimeout(() => showTab(to), 330); } // once the player has slid over
+  if (d.type === 'open-book' && manifests[d.book]) openBook(d.book, { show: true }); // over the journal, so closing it returns there
 });
 ['playing', 'pause', 'loadedmetadata'].forEach(ev => audio.addEventListener(ev, sendNowPlaying));
 if (params.get('tab') === 'journal' || (params.get('tab') !== 'library' && store.get('jabber-tab', 'library') === 'journal')) showTab('journal');
+else setTimeout(loadJournal, 1500); // ready before it's asked for
 </script>
 </body>
 </html>

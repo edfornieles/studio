@@ -1,72 +1,32 @@
-# Margin — PDF Listening Library
+# Jabber
 
-Prototype handoff for Claude Code. Uploaded 23 November 2026.
+A personal audiobook library and journal at **https://jabber.edfornieles.com**, used mostly on an iPhone. Links and PDFs become narrated books; the Journal is for a spoken diary, notes on what you've read, talking it over with Claude, and being tested on it later. (The folder is called `margin/` after the first prototype, which is in the git history.)
 
-## Location
-`margin/index.html` is the complete current prototype, intentionally self-contained. Run with a local development server or host as a static page over HTTPS, not through an iOS Files/ChatGPT HTML preview.
+## What's where
 
-## Product goal
-A personal audiobook-style research library: upload PDFs, listen with an appealing voice, save position, annotate passages, and interrupt playback to discuss the text. Designed primarily for iPhone Safari / home-screen use.
-
-## Current implementation (0.3)
-A static web app with no build step. Files:
-
-| File | Role |
+| Path | Role |
 |---|---|
-| `index.html`, `app.css` | UI: library, now-listening reader with sentence highlighting, notebook, search, settings and diagnostics, fixed mini-player |
-| `js/app.js` | Controller: library, player loop, positions, marks, search, export, Media Session |
-| `js/narrator.js` | Narration engines: `DeviceVoice` (Web Speech) and `RemoteVoice` (narrator server through one `<audio>` element) |
-| `js/extract.js` | Layout-aware text assembly: two columns, running headers and page numbers, de-hyphenation, paragraphs, headings, footnotes |
-| `js/pdf.js` | Loads PDF.js 3.11.174 from cdnjs and runs extraction |
-| `js/chunks.js` | Sentence chunker with character offsets (aware of abbreviations and initials) |
-| `js/store.js` | IndexedDB (`books`, original `files`, `audio` cache), with an in-memory fallback. Migrates 0.2 libraries in place |
-| `js/diagnostics.js` | Event log and environment report ("Copy diagnostics report") |
-| `docs/tts-backend.md` | Contract for the narrator server |
+| `index.html` | Library and player. Owns the audio, the mini player and the full player, also over the Journal |
+| `journal/index.html` | The Journal: Diary, Notes, the entry page and the voice screen. Runs in an iframe inside `index.html` |
+| `ui.css` | Colours, type and parts shared by both pages |
+| `deploy/worker.js` | The Cloudflare Worker: files, access key, progress sync, inbox, summaries, and everything the Journal does with Claude |
+| `deploy/deploy.py` | Uploads the files and the Worker |
+| `js/pdf.js`, `js/extract.js` | PDF text extraction (two columns, running headers, footnotes), used by the Journal's upload and the generator |
+| `generator/` | Makes the audiobooks: PDF or link to text to narration |
+| `journal/diary-sync.gs` | Google Apps Script that keeps the Diary document and the Journal in step |
+| `lab/`, `listen/` | The original lock-screen test page; a redirect for old links |
+| `docs/` | Plans for the journal and for sharing |
 
-What changed from 0.2:
-- **Positions are saved per sentence** (page plus chunk) and restored after a reload. Pausing no longer throws you back to the start of the page.
-- **iPhone playback hardening** (still to be confirmed on a real device):
-  - Sets `navigator.audioSession.type = "playback"` and plays a silent `<audio>` inside the tap, so iOS treats the page's audio as media. The aim is that the ring/silent switch no longer mutes speech.
-  - The first `speak()` call now runs synchronously inside the tap.
-  - Only calls `cancel()` when something is actually queued (on iOS, `cancel()` straight before `speak()` can swallow the utterance).
-  - Keeps a reference to the current utterance so Safari can't garbage-collect it mid-sentence.
-  - Watchdogs catch "never started" (reported as `silent`) and "finished but `onend` never fired".
-- **Narrator server engine:** prefetches the next two sentences, caches audio in IndexedDB, pauses mid-sentence, and supports Media Session lock-screen play/pause/next/previous.
-- **Diagnostics panel:** a test tone through an HTMLAudioElement, a device-voice test, a narrator-server test, plus an environment summary and a copyable log.
-- **Notebook:** marks are tied to the exact sentence. "Pause & discuss" quotes the sentence and keeps your words separate from the source, then "Continue listening" picks up where you were. "Copy passage" copies the passage with its page reference. Exports are Markdown with citations, and a JSON backup that holds marks and positions but no book text.
-- **Search** within a book. Tap a sentence to listen from it. The original PDF is kept on the device so its text can be re-read when extraction improves.
+No build step. The two pages talk by `postMessage` (see "Journal tab" at the end of `index.html`).
 
-## Confirmed limitations / critical priorities
-1. **Playback is not confirmed to work on iPhone.** Earlier downloaded versions failed to play for the user. Hosting removes the file-preview restriction, but doesn't solve iOS speech/background limitations. Diagnose on real iPhone Safari and replace Web Speech API with a robust audio player and an authorised TTS service for generated/streamed or cached narration. Handle lock screen, route changes, interruptions, seek and resume.
-2. The public website version intentionally **does not bundle the copyrighted Source book**. Despite an older prototype saying otherwise, this branch starts with a welcome item and the user must upload a PDF personally.
-3. Text extraction is naive (`PDF.js` text item join). Improve reading order (especially two-column academic PDFs), headings, footnotes and graphic scores. OCR for image-only pages is not implemented.
-4. IndexedDB means data is tied to a browser/device. Add account-based synced library later, with private access control and secure file storage; do not publish uploads as public web assets.
-5. Support chunk-level audio positions, persistent resume, bookmarks linked to text spans, search, export, and conversational commentary distinct from source text.
-6. Actual "Mother / Water Cooler" narrator requires user-supplied/authorised sample or an available licensed voice; don't claim the current preset reproduces it.
-7. PDFs may be copyrighted; design for private user uploads and authorised audio processing rather than including or distributing book contents.
+## How the Journal works
+- **Diary**: talk or write; Claude answers. Entries are copied to the Diary document in paragraphs, never reworded. "Look back together" talks across all of it.
+- **Notes** are always on a text. Each set has the conversation (Talk), the Parts it was sorted into for recall, and My notes. Ending a conversation adds what you said to the notes and redoes the parts.
+- **Test me** asks about parts when they fall due (1, 3, 7, 16, 35, 90, 180 days).
+- How Claude takes a turn (short, one point, no reflex questions) is `TURN_TAKING` in `deploy/worker.js`. It is used for every spoken conversation; change it there.
+- Closing notes returns you to wherever you opened them from.
 
-## Suggested Claude Code next steps
-- Create a proper small web app from this prototype, keeping the library-first design.
-- Reproduce the iPhone failure first. Add explicit diagnostics and test using a one-line generated audio sample through an HTMLAudioElement.
-- Design a backend TTS job/stream endpoint (keys remain server-side), audio chunk caching, progress persistence, and Media Session API controls; consider a native/PWA wrapper if iOS background audio requires it.
-- Make a smoke-test deployment behind an isolated path or subdomain before attempting `edfornieles.com/margin`. Don't alter the existing website without checking hosting and routes.
-- Preserve the user's *Mother* research flow: save marks, notes, structured page citations, and "discuss/continue" behaviour.
-
-## Run
-From the repository root:
-```sh
-python3 -m http.server 8000
-```
-Open `http://localhost:8000/margin/` on a desktop. The app uses ES modules, so it must be served over HTTP; opening it as a `file://` path or in a Files preview won't work. For iPhone tests, deploy `margin/` to an HTTPS host and open it in Safari.
-
-## Milestone 1: lock-screen test (`lab/`)
-`lab/index.html` is a standalone page that answers one question: does pre-generated narration keep playing on an iPhone with the screen locked, including the hand-over from one section file to the next?
-
-- One `<audio>` element, one MP3 per section, Media Session lock-screen controls (play/pause, ±15/30 s, seek, previous/next). No Web Audio.
-- Three sections of Thoreau's *Walking* (1862, public domain), about 3–4 minutes each (9.6 minutes in total), generated with Kyutai Pocket TTS (voice `alba`). The manifest has per-sentence timings, so the current sentence is shown.
-- A persistent log records every play, pause, stall, error and hand-over, plus a verdict each time you return to the page ("back after 14:10 · audio advanced 14:05 · kept playing ✓"). Copy it from "Test instructions and log".
-
-### Regenerate or make new audio (`generator/`)
+## Making audio (`generator/`)
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install pocket-tts --extra-index-url https://download.pytorch.org/whl/cpu   # Linux; plain pip on macOS
@@ -75,7 +35,7 @@ python3 -m venv .venv
 `book.json` is `{"title", "author", "sections": [{"title", "text"}]}`. Needs `ffmpeg`. Pocket TTS runs on an ordinary CPU at about twice real-time speed (this container) and is free. Voices are listed in the [Pocket TTS README](https://github.com/kyutai-labs/pocket-tts); `--voice` also accepts a `.wav` sample you're authorised to clone.
 
 ## Deploy: jabber.edfornieles.com
-Live at **https://jabber.edfornieles.com/** (test page: **/lab/**). It runs as a Cloudflare Worker named `jabber` that serves the files from a KV namespace (`jabber-files`) and supports HTTP Range requests, which iOS needs for audio. The main edfornieles.com site isn't touched.
+Live at **https://jabber.edfornieles.com/** (lock-screen test page: **/lab/**). It runs as a Cloudflare Worker named `jabber` that serves the files from a KV namespace (`jabber-files`) and supports HTTP Range requests, which iOS needs for audio. The main edfornieles.com site isn't touched.
 
 Redeploy after changes (from `margin/`):
 ```sh
@@ -84,8 +44,8 @@ python3 deploy/deploy.py --domain   # also (re)attach jabber.edfornieles.com
 ```
 Needs a Cloudflare API token with Workers Scripts, Workers KV and Workers Routes edit. In Claude Code cloud sessions the token is injected by the network proxy; elsewhere set `CLOUDFLARE_API_TOKEN`. (Cloudflare Pages direct upload doesn't work from a proxied cloud session, because the proxy overwrites the upload key that Pages uses.)
 
-## Books (private): `/listen/`
-`https://jabber.edfornieles.com/listen/?book=<id>&key=<access key>` plays a pre-generated book. Everything under `/library/` needs the access key (a Worker secret, set with `python3 deploy/deploy.py --set-key`). Book text and audio are never committed to git.
+## Books (private)
+Everything under `/library/` needs the access key (a Worker secret, set with `python3 deploy/deploy.py --set-key`). Book text and audio are never committed to git.
 
 Make a book:
 ```sh
@@ -128,14 +88,7 @@ PDFs are split by their bookmarks, or into parts of about 15 minutes. Links are 
 ## Tests
 From `margin/`:
 ```sh
-node --test tests/unit.test.js   # chunker and PDF layout (no browser)
-node tests/e2e.mjs               # headless Chromium: real two-column PDF upload, playback with
-                                 # simulated speech, pause/reload/resume, notes, search,
-                                 # narrator server against a mocked endpoint (needs network for cdnjs)
+npm test            # PDF layout (no browser)
+npm run test:ui     # headless Chromium: Library, player, Journal and Notes, with a made-up library; SHOTS=<folder> saves screenshots
+npm run test:lab    # the lock-screen test page; needs lab/audio, which is not in git
 ```
-
-## Still open
-- **Confirm on a real iPhone.** Open Playback diagnostics, run tests 1–3 and copy the report. The headless tests simulate `speechSynthesis` and can't prove real iOS audio.
-- Choose a TTS provider and stand up the endpoint in `docs/tts-backend.md`. Lock-screen and background listening depend on it.
-- OCR for scanned pages; more extraction work on complex layouts (three columns, tables, graphic scores).
-- Accounts and sync; offline service worker; importing JSON backups.
