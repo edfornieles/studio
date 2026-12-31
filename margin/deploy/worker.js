@@ -442,15 +442,20 @@ async function diaryRecent(env, L, n = 3) {
   const a = await loadArchive(env, L);
   return a ? a.arch.entries.slice(0, n).map(e => `[${e.date} · ${e.label}]\n${e.text.slice(0, 2500)}`).join('\n\n') : '';
 }
-async function diaryRefs(env, L, text, n = 4, min = 0.55, skip = 0) {
+// keep: entries already brought into this conversation stay in it, so what was quoted can still be seen
+async function diaryRefs(env, L, text, n = 4, min = 0.55, skip = 0, keep = null) {
   const a = await loadArchive(env, L);
-  if (!a?.vec.length || !String(text).trim()) return '';
+  if (!a?.vec.length || (!String(text).trim() && !keep?.length)) return '';
   const { arch, vec } = a;
+  const keyOf = e => e.date + '|' + e.label, at = new Map(arch.entries.map((e, i) => [keyOf(e), i]));
+  const kept = (keep || []).map(k => at.get(k)).filter(i => i !== undefined);
+  if (!String(text).trim()) return kept.map(i => arch.entries[i]).map(e => `[${e.date} · ${e.label}]\n${e.text.slice(0, 1800)}`).join('\n\n');
   const [q] = await embed(env, [String(text).slice(0, 2000)]);
   const best = new Map();
   for (const [ei, v] of vec) { if (ei < skip) continue; let d = 0; for (let i = 0; i < v.length; i++) d += v[i] * q[i]; if (d > (best.get(ei) || 0)) best.set(ei, d); }
-  return [...best].sort((a, b) => b[1] - a[1]).slice(0, n).filter(([, d]) => d > min)
-    .map(([ei]) => arch.entries[ei]).map(e => `[${e.date} · ${e.label}]\n${e.text.slice(0, 1800)}`).join('\n\n');
+  let ids = [...best].sort((a, b) => b[1] - a[1]).slice(0, n).filter(([, d]) => d > min).map(([ei]) => ei);
+  if (keep) { ids = [...new Set([...kept, ...ids])].slice(-12); keep.splice(0, keep.length, ...ids.map(i => keyOf(arch.entries[i]))); }
+  return ids.map(ei => arch.entries[ei]).map(e => `[${e.date} · ${e.label}]\n${e.text.slice(0, 1800)}`).join('\n\n');
 }
 // ---------- threads, experiments, people ----------
 // One small record of their life as the journal sees it, updated from each diary entry (in Jabber or
@@ -494,7 +499,7 @@ async function updateLife(env, L, text, date, where) {
   if (!String(text).trim()) return null;
   const life = await getLife(env, L);
   const data = await claude(env, { model: FAST_MODEL, max_tokens: 2500, output_config: { effort: 'low', ...jsonOut(LIFE_SCHEMA) },
-    system: 'You keep a small record from someone\'s diary: open threads, the small experiments they are trying, and the people and projects in their life. Read the text and report only what it adds or changes. Be sparing: most entries add 0-2 threads and a few people. Use existing titles and names exactly when the same thing comes up again. Plain, neutral wording; no judgement, no therapy-speak.',
+    system: 'You keep a small record from someone\'s diary: open threads, the small experiments they are trying, and the people and projects in their life. Read the text and report only what it adds or changes. Be sparing: most entries add 0-2 threads and a few people. Use existing titles and names exactly when the same thing comes up again. Write every note to them in the second person ("You want to…", "Your father…"), never "the writer" or "they". Plain, neutral wording; no judgement, no therapy-speak. Only record an experiment as started when they clearly commit to trying something specific from now on.',
     messages: [{ role: 'user', content: `What is recorded so far:\n${lifeSummary(life) || '(nothing yet)'}\n\nNew text (${where}, ${date}):\n${String(text).slice(0, 30000)}` }] });
   const out = JSON.parse(textOf(data));
   const same = (a, b) => a.toLowerCase().trim() === b.toLowerCase().trim();
@@ -829,7 +834,7 @@ async function talkRequest(env, L, e, mode) {
   const lastSaid = e.turns.filter(t => t.role === 'me').slice(-2).map(t => t.text).join(' ');
   let diary = '';
   if (mode !== 'test') {
-    const [rec, refs] = await Promise.all([e.source || aboutJournal ? '' : diaryRecent(env, L).catch(() => ''), diaryRefs(env, L, lastSaid, aboutJournal ? 6 : e.source ? 2 : 3, aboutJournal ? 0.5 : e.source ? 0.62 : 0.55, aboutJournal ? 6 : e.source ? 0 : 3).catch(() => '')]);
+    const [rec, refs] = await Promise.all([e.source || aboutJournal ? '' : diaryRecent(env, L).catch(() => ''), diaryRefs(env, L, lastSaid, aboutJournal ? 6 : e.source ? 2 : 3, aboutJournal ? 0.5 : e.source ? 0.62 : 0.55, aboutJournal ? 6 : e.source ? 0 : 3, (e.diaryKeep ||= [])).catch(() => '')]);
     diary = [rec && `Their latest diary entries (a Google Doc they also write in by hand):\n${rec}`, refs && `Older diary entries that relate to what they just said:\n${refs}`].filter(Boolean).join('\n\n');
   }
   const msgs = [];
@@ -993,8 +998,20 @@ async function journal(req, env, path, L, url, ctx) {
       return json({ ok: true, pieces, entries: entries.length, newest: entries[0]?.date, oldest: entries.at(-1)?.date });
     }
     if (parts[0] === 'life' && req.method === 'GET') return json(await getLife(env, L));
+    if (parts[0] === 'life' && parts[1] === 'seed' && req.method === 'POST') { // start the record from recent entries
+      const n = Math.min(+url.searchParams.get('diary') || 8, 20), done = [];
+      const a = await loadArchive(env, L);
+      for (const e of (a?.arch.entries || []).slice(0, n).reverse()) { await updateLife(env, L, e.text, e.date, 'Diary, written by hand'); done.push(e.date); }
+      const idx = (await env.FILES.get(base + 'index.json', 'json')) || [];
+      for (const x of idx.filter(x => (x.kind || 'journal') === 'journal').reverse()) {
+        const e = await loadEntry(env, L, x.id); const mine = e.turns.filter(t => t.role === 'me');
+        await updateLife(env, L, mine.map(t => t.text).join('\n'), e.date.slice(0, 10), 'Jabber diary entry'); e.lifeAt = mine.length; await saveEntry(env, L, e); done.push(x.id);
+      }
+      return json({ done, life: await getLife(env, L) });
+    }
     if (parts[0] === 'letter') {
-      const due = lastSunday(), all = (await env.FILES.get(base + 'letters.json', 'json')) || [];
+      const all = (await env.FILES.get(base + 'letters.json', 'json')) || [];
+      const due = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('week') || '') ? url.searchParams.get('week') : lastSunday();
       if (req.method === 'POST') {
         if (all[0]?.week === due && !url.searchParams.get('fresh')) return json(all[0]);
         return json((await writeLetter(env, L, due)) || { none: true, week: due });
