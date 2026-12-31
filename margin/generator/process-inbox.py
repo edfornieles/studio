@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Turn links and PDFs dropped into Jabber's inbox into books.
+"""Turn links, PDFs and DRM-free ebooks dropped into Jabber's inbox into books.
 
 Runs on whatever machine does the narration (a Claude Code cloud session now,
 your laptop later). It polls the private inbox, and for each new item:
   1. PDF: extracts text by bookmarks (or ~15-minute parts) with pdf-to-book.mjs
+     EPUB/AZW3: reads the ebook spine (AZW3 uses Calibre to convert to EPUB)
      link: fetches the page and extracts the article text (trafilatura);
            a link to a PDF is treated as a PDF
   2. narrates it with run-book.py (any TTS engine) and publishes it to the library
@@ -13,6 +14,7 @@ your laptop later). It polls the private inbox, and for each new item:
         [engine options, e.g. --engine fish --fish-voice ...]
 
 Needs: pip install pocket-tts trafilatura; node; poppler-utils; ffmpeg.
+For AZW3: Calibre (ebook-convert). EPUB needs no extra converter.
 """
 import argparse
 import json
@@ -28,6 +30,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "deploy"))
 from deploy import call, namespace, API  # noqa: E402
+from ebooks import ebook_book  # noqa: E402
 from tts_engines import add_engine_args  # noqa: E402
 
 PREFIX = "library/_inbox/"
@@ -177,6 +180,16 @@ def process(ns, item, args, engine_args):
         pdf = work / "source.pdf"
         pdf.write_bytes(kv_get(ns, PREFIX + item["id"] + ".pdf"))
         book, cover = pdf_book(pdf, item["name"], work, args)
+    elif item["kind"] in ("azw3", "epub"):
+        kind = item["kind"]
+        update(ns, item, status="processing", detail="Reading the " + kind.upper() + " ebook")
+        source = work / ("source." + kind)
+        data = kv_get(ns, PREFIX + item["id"] + "." + kind)
+        if not data:
+            raise RuntimeError("The uploaded ebook is missing. Please upload it again.")
+        source.write_bytes(data)
+        book, cover = ebook_book(source, item["name"], work)
+        (work / "book.json").write_text(json.dumps(book, ensure_ascii=False))
     elif item["kind"] == "text":
         update(ns, item, status="processing", detail="Reading the text")
         book, cover, pdf = text_book(item, work)
@@ -204,6 +217,8 @@ def process(ns, item, args, engine_args):
     # Finished: the book is in the library; the inbox entry is no longer needed.
     time.sleep(2)  # let the last progress write land before deleting the entry
     kv_delete(ns, PREFIX + item["id"] + ".pdf")
+    kv_delete(ns, PREFIX + item["id"] + ".azw3")
+    kv_delete(ns, PREFIX + item["id"] + ".epub")
     kv_delete(ns, PREFIX + item["id"] + ".txt")
     kv_delete(ns, PREFIX + item["id"] + ".json")
     print(f"[{item['id']}] ready as {book_id}", flush=True)
@@ -241,3 +256,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
