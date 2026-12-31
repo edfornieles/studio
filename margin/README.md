@@ -28,6 +28,17 @@ No build step. How the two pages talk is under "Journal" at the end of `index.ht
 - The notes and test pages live in `journal/index.html` and open over the Library (`openOver` in `index.html`), so closing one uncovers whatever was there.
 - How Claude takes a turn (short, one point, no reflex questions) is `TURN_TAKING` in `deploy/worker.js`. It is used for every spoken conversation; change it there.
 
+## Spoken conversation on iPhone (Journal)
+
+- **Quick** uses the faster Claude model already configured in the Worker, shorter turns and a warmed source/notes context. It skips diary retrieval for routine discussion of a text; **Deep** retains broader diary retrieval. Flux's eager hint prepares context only, never generates a speculative paid reply.
+- Flux uses conservative end-of-turn confidence. **Long pauses** opts into an even more patient setting on the next mic opening; tap the orb to finish immediately. Whisper recording remains the fallback.
+- Aura 2 is the default for conversation, with selectable speakers; **Auto / Alba** retains the connected Pocket TTS route. These settings are per device and do not affect audiobook generation. New devices use 1× speech; existing speed preferences are retained.
+- A tap during a reply or while Claude is thinking silences it and opens the mic. This is intentionally tap-to-interrupt, not always-on voice barge-in: iOS can route output to the quiet earpiece while the mic is open. Replies stream the first usable phrase and prefetch at most one more; interrupted audio is discarded, while the transcript continues saving.
+- **End** waits for in-flight transcript writes, saves a final thought without generating another reply, then uses the existing wrap-to-notes flow. The existing minimum-length rule for creating notes is unchanged.
+- Existing voice logs record context-ready, first-token, first-sentence and actual playback-start timing. No new persistent storage or services.
+
+Before deploying, run the automated tests below. On a real iPhone in Safari, try a mid-sentence pause of several seconds, a deliberate tap to finish, interrupt while thinking and while playing, end while talking, end during a reply, and test the fallback on a poor connection. Check speaker routing, the transcript and notes. Compare Quick and Deep on the same passage; no provider latency is guaranteed by the mocked tests.
+
 ## Making audio (`generator/`)
 ```sh
 python3 -m venv .venv
@@ -90,7 +101,7 @@ PDFs are split by their bookmarks, or into parts of about 15 minutes. Links are 
 ## Tests
 From `margin/`:
 ```sh
-npm test            # PDF layout (no browser)
+npm test            # PDF layout + mocked voice pipeline (no browser)
 npm run test:ui     # headless Chromium: Library, player, Journal and Notes, with a made-up library; SHOTS=<folder> saves screenshots
 npm run test:lab    # the lock-screen test page; needs lab/audio, which is not in git
 ```
