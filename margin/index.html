@@ -450,10 +450,17 @@ function endSession() {
   saveLocal(book.id);
 }
 
-function bookProgress(man, pos) {
+// What's left counts what you've actually heard: a chapter you skipped is still to come,
+// one you finished is done, wherever you are now.
+function bookProgress(man, pos, p) {
   const total = man.sections.reduce((n, s) => n + secLen(s), 0);
   let done = 0;
-  if (pos) { for (let i = 0; i < pos.idx && i < man.sections.length; i++) done += secLen(man.sections[i]); done += pos.t || 0; }
+  if (p) man.sections.forEach((s, i) => {
+    const len = secLen(s);
+    const h = pos && i === pos.idx ? (pos.t || 0) : p.done?.[s.id] ? len : (p.heard?.[s.id] || 0);
+    done += Math.min(len, h >= len - 10 ? len : h);
+  });
+  else if (pos) { for (let i = 0; i < pos.idx && i < man.sections.length; i++) done += secLen(man.sections[i]); done += pos.t || 0; }
   return { total, done, left: Math.max(0, total - done), frac: total ? Math.min(1, done / total) : 0 };
 }
 
@@ -519,7 +526,7 @@ function renderLibrary() {
     const cv = document.createElement('div'); cv.className = 'cover'; coverEl(cont, cv);
     const meta = document.createElement('div'); meta.className = 'meta';
     const pos = posOf(cont.id) || { idx: firstListenable(man), t: 0 };
-    const pr = bookProgress(man, pos);
+    const pr = bookProgress(man, pos, prog(cont.id));
     const sec = man.sections[pos.idx] || man.sections[0];
     meta.innerHTML = `<div class="t"></div><div class="c"></div><div class="bar"><i style="width:${(pr.frac * 100).toFixed(1)}%"></i></div><div class="left">${listenedOf(cont.id) > 60 ? human(listenedOf(cont.id)) + ' listened · ' : ''}${human(pr.left)} left${man.sections.some(s => !s.file) ? ' · still generating' : ''}</div>`;
     meta.querySelector('.t').textContent = shortTitle(man.title);
@@ -554,7 +561,7 @@ function renderLibrary() {
     const cv = document.createElement('div'); cv.className = 'cover'; coverEl(b, cv);
     const t = document.createElement('div'); t.className = 't'; t.textContent = shortTitle(b.title);
     const a = document.createElement('div'); a.className = 'a'; a.textContent = b.author;
-    const bm = manifests[b.id], bp = bm && posOf(b.id) ? bookProgress(bm, posOf(b.id)).frac : 0;
+    const bm = manifests[b.id], bp = bm && posOf(b.id) ? bookProgress(bm, posOf(b.id), prog(b.id)).frac : 0;
     if (bp > 0) { const bar = document.createElement('div'); bar.className = 'bar'; bar.innerHTML = `<i style="width:${(bp * 100).toFixed(1)}%"></i>`; c.append(cv, bar, t, a); } else c.append(cv, t, a);
     c.onclick = () => openBook(b.id, { show: true });
     grid.append(c);
@@ -889,7 +896,7 @@ function render() {
   const rate = audio.playbackRate || 1; // time left is real listening time at the current speed
   $('rem').textContent = '-' + fmt((d - t) / rate);
   if (!describing) {
-    const pr = bookProgress(m, { idx, t });
+    const pr = bookProgress(m, { idx, t }, prog(book.id));
     $('booktime').textContent = `${human(pr.left / rate)} left in book${rate !== 1 ? ` at ${rate}×` : ''}${m.sections.some(s => !s.file) ? ' (estimated)' : ''}`;
   }
   const fig = describing ? describing.fig : currentFigure();
