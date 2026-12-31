@@ -94,3 +94,6 @@ npm test            # PDF layout (no browser)
 npm run test:ui     # headless Chromium: Library, player, Journal and Notes, with a made-up library; SHOTS=<folder> saves screenshots
 npm run test:lab    # the lock-screen test page; needs lab/audio, which is not in git
 ```
+
+## Backup
+`journal/backup.gs` runs in the Diary's Google Script project and copies everything to a "Jabber backup" folder in Google Drive each night: a dated zip of the notes, diary, texts and progress, and each recording, audiobook and PDF once. It reads through `/library/_backup` (owner's key, read only; access keys and the Anthropic key are never included). `deploy/restore.py` puts a backup back, showing what would change first.

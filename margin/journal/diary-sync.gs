@@ -15,7 +15,7 @@ const MARK = 'From Jabber Journal'; // Jabber skips blocks with this line, so en
 const SETTLE_MIN = 30;              // wait this long after an entry's last change before copying it
 
 function setup() {
-  ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sync').forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('sync').timeBased().everyHours(1).create();
   sync();
 }

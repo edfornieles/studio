@@ -116,6 +116,25 @@ async function progress(req, env, path, listener) {
   return json({ error: 'method' }, 405);
 }
 
+// Backup (owner only, read only): the list of everything kept, or one file from it. Used by
+// journal/backup.gs. Access keys, the Anthropic key and the inbox are left out.
+async function backup(env, path, listener) {
+  if (listener !== 'owner') return json({ error: 'Only the library owner can make backups.' }, 403);
+  const ok = k => k.startsWith('library/') && !/^library\/_(secrets|keys|inbox|backup)/.test(k);
+  const name = path.slice('/library/_backup/'.length);
+  if (name) {
+    const body = ok(name) && await env.FILES.get(name, 'stream');
+    return body ? new Response(body, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } }) : new Response('Not found', { status: 404 });
+  }
+  const files = [];
+  for (let cursor; ;) {
+    const r = await env.FILES.list({ prefix: 'library/', cursor });
+    files.push(...r.keys.map(k => k.name).filter(ok));
+    if (r.list_complete) return json({ files });
+    cursor = r.cursor;
+  }
+}
+
 // Settings (owner only). The Anthropic API key is write-only: it is checked
 // against Anthropic, stored in KV under library/_secrets/ (never served), and
 // only "set / last 4 characters" is ever returned. A Worker secret named
@@ -1364,6 +1383,7 @@ export default {
       if (isSettings) return settings(req, env, listener);
       if (isAI) return ai(req, env, path, listener, url);
       if (isJournal) return journal(req, env, path, listener, url, ctx);
+      if (path === '/library/_backup' || path.startsWith('/library/_backup/')) return backup(env, path, listener);
       // Internal files (keys, inbox, progress) are never served directly.
       if (path.startsWith('/library/_')) return new Response('Not found', { status: 404 });
     }
