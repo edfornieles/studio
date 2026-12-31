@@ -49,15 +49,44 @@ async function inbox(req, env, url) {
       await env.FILES.put(prefix + newId + '.json', JSON.stringify(item));
       return json(item, 201);
     }
+    let found = null;
+    if (typeof body.find === 'string') { // "find me X": Claude searches the web for a readable copy, then it's added like a link
+      const ask = body.find.trim().slice(0, 600);
+      if (ask.length < 3) return json({ error: 'Say what to look for.' }, 400);
+      found = await findText(env, ask);
+      if (!found.found || !found.url) return json({ error: found.note || 'Couldn’t find a readable copy of that.', note: found.note }, 404);
+      body.url = found.url;
+    }
     const link = body.url;
     let u;
     try { u = new URL(link); } catch { return json({ error: 'That doesn’t look like a link.' }, 400); }
     if (!/^https?:$/.test(u.protocol)) return json({ error: 'Only http(s) links work.' }, 400);
     item = { id: newId, kind: 'url', name: u.hostname.replace(/^www\./, '') + u.pathname.replace(/\/$/, ''), url: u.href };
+    if (found) Object.assign(item, { name: (found.title + (found.author ? ' · ' + found.author : '')).slice(0, 200) || item.name, found: { ask: body.find.slice(0, 600), title: found.title, author: found.author, site: u.hostname.replace(/^www\./, ''), note: found.note } });
   }
   Object.assign(item, { status: 'queued', detail: 'Waiting for the narrator', created: Date.now() });
   await env.FILES.put(prefix + newId + '.json', JSON.stringify(item));
   return json(item, 201);
+}
+
+// Search the web for the text someone describes ("Solnit's essay on walking"), and pick
+// a page with the whole text freely readable, so the narrator can fetch it.
+const FIND_SCHEMA = { type: 'object', additionalProperties: false, required: ['found', 'url', 'title', 'author', 'note'], properties: {
+  found: { type: 'boolean', description: 'True only if you found a page with the full text, readable without a login or paywall.' },
+  url: { type: 'string', description: 'The page with the full text (the article itself, not a search page, review or summary). Empty if not found.' },
+  title: { type: 'string' }, author: { type: 'string', description: 'Empty if unknown.' },
+  note: { type: 'string', description: 'One short sentence for them: what you found and where (e.g. "The 2014 essay from Harper\'s, full text on the magazine\'s site."), or, if not found, why (paywalled, only in a book, not online) and what they could do instead.' },
+} };
+async function findText(env, ask) {
+  const messages = [{ role: 'user', content: `Find this text online so it can be turned into an audiobook: "${ask}"\n\nSearch the web, then check the best candidate with web fetch to make sure the full text is on the page and readable without a login or paywall. Prefer the original publisher; otherwise an official or author's copy. Do not use pirated copies of books. If it is a whole book that isn't legitimately free online, say so.` }];
+  const tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: 6 }, { type: 'web_fetch_20260318', name: 'web_fetch', max_uses: 4, max_content_tokens: 20000 }];
+  for (let turn = 0; turn < 4; turn++) {
+    const data = await claude(env, { max_tokens: 6000, output_config: { effort: 'low', ...jsonOut(FIND_SCHEMA) }, tools, messages });
+    if (data.stop_reason === 'pause_turn') { messages.push({ role: 'assistant', content: data.content }); continue; }
+    const t = textOf(data), m = t.match(/\{[\s\S]*\}\s*$/);
+    try { return JSON.parse(m ? m[0] : t); } catch { return { found: false, note: 'The search didn’t come back clearly. Try describing it differently.' }; }
+  }
+  return { found: false, note: 'The search took too long. Try being more specific.' };
 }
 
 let keysCache = null, keysAt = 0;
@@ -1285,16 +1314,17 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
       if (e.kind === 'talk' && e.source) { // talking about a text: what you said becomes notes on it, and the parts are redone
         const mine = e.turns.map((t, i) => ({ t, i })).filter(({ t, i }) => t.role === 'me' && !t.test && t.text && i >= (e.notedAt || 0));
         const said = mine.map(({ t }) => t.text.trim()).join('\n\n');
-        if (said.length < 120) return json({ ok: true, notes: null });
         const idx = (await env.FILES.get(base + 'index.json', 'json')) || [];
         const low = x => String(x || '').toLowerCase();
         const row = idx.find(x => x.kind === 'notes' && x.source?.id === e.source.id && low(x.source?.part) === low(e.source.part));
+        if (said.length < 120) return json({ ok: true, notes: row?.id || null });
         const n = row ? await loadEntry(env, L, row.id) : await loadEntry(env, L, 'new', { kind: 'notes', source: e.source.id, part: e.source.part });
         n.turns.push({ role: 'me', text: said, audio: [], fromTalk: e.id, at: new Date().toISOString() });
         e.notedAt = e.turns.length;
         await saveEntry(env, L, n); await saveEntry(env, L, e);
         // (if this fails, the notes page redoes the parts when opened)
-        try { const m = await makeParts(env, L, await loadEntry(env, L, n.id), ''); await saveEntry(env, L, m); await syncCards(env, L, m); } catch {}
+        // parts made from a conversation go straight into recall (you can still stop them on the notes page)
+        try { const m = await makeParts(env, L, await loadEntry(env, L, n.id), ''); if (!row) m.partsKept = true; await saveEntry(env, L, m); await syncCards(env, L, m); } catch {}
         return json({ ok: true, notes: n.id });
       }
       if (e.about !== 'journal' || e.turns.length <= (e.lifeAt || 0)) return json({ ok: true });

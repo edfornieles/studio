@@ -963,7 +963,18 @@ function closeVoice() {
   renderHome();
 }
 $('vclose').onclick = closeVoice; $('vend').onclick = closeVoice;
-document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = () => { if (V.state !== 'idle') { stopListening(true); stopSpeaking(); } Object.assign(V, { mode: b.dataset.vmode, diaryEntry: false, about: b.dataset.vmode === 'test' ? null : V.about, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' }); renderVoice(); });
+document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = async () => {
+  // From a conversation about a text to "Test me": first turn what you said into notes and parts to be tested on.
+  if (b.dataset.vmode === 'test' && V.mode === 'talk' && V.source && !V.about && V.entryId && V.entryId !== 'new') {
+    if (V.state !== 'idle') { stopListening(true); stopSpeaking(); }
+    const talkId = V.entryId;
+    Object.assign(V, { mode: 'test', state: 'thinking', said: 'Turning our conversation into points to test you on…', heard: '', queue: [], i: 0, scores: [], entryId: 'new' }); renderVoice();
+    const r = await post('/e/' + talkId + '/wrap', {}).catch(() => null);
+    if (V.mode !== 'test') return;
+    V.state = 'idle'; if (r?.notes) V.entryOnly = r.notes;
+    unlockAudio(); return startTest();
+  }
+  if (V.state !== 'idle') { stopListening(true); stopSpeaking(); } Object.assign(V, { mode: b.dataset.vmode, diaryEntry: false, about: b.dataset.vmode === 'test' ? null : V.about, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' }); renderVoice(); });
 
 const vrate = () => +(store.get('voice-rate') || 1.2);
 const vdepth = () => store.get('voice-depth') || 'quick';

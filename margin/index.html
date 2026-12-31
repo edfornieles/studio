@@ -633,7 +633,11 @@ function addLocal(item) {
   inboxTimer = setTimeout(loadInbox, 15000);
 }
 $('addBtn').onclick = () => openSheet(el => {
-  el.innerHTML = `<h2>Add to your library</h2><div class="sub">Paste a link to an article or a PDF, or upload a PDF. It's turned into an audiobook in the background; chapters appear as they're ready.</div>
+  el.innerHTML = `<h2>Add to your library</h2><div class="sub">Ask Claude to find a text, paste a link, or upload a PDF. It's turned into an audiobook in the background; chapters appear as they're ready.</div>
+    <input class="field" id="findIn" type="text" placeholder="Find… e.g. Solnit’s essay on getting lost" enterkeyhint="search">
+    <button class="primary" id="findGo">Find it and add it</button>
+    <div class="msg" id="findMsg"></div>
+    <div class="or">or</div>
     <input class="field" id="linkIn" type="url" inputmode="url" placeholder="https://…" autocapitalize="off" autocorrect="off" spellcheck="false">
     <button class="primary" id="linkGo">Add link</button>
     <div class="or">or</div>
@@ -645,6 +649,22 @@ $('addBtn').onclick = () => openSheet(el => {
     <div class="upbar" id="upbar" hidden><i></i></div>
     <div class="msg" id="addMsg"></div>`;
   const msg = el.querySelector('#addMsg');
+  const find = async () => {
+    const v = el.querySelector('#findIn').value.trim(), fm = el.querySelector('#findMsg'), go = el.querySelector('#findGo');
+    if (!v || go.disabled) return;
+    go.disabled = true; fm.textContent = 'Searching the web… (this can take a minute)';
+    try {
+      const r = await fetch('/library/_inbox' + q, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ find: v }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { fm.textContent = d.error || 'Couldn’t find that.'; return; }
+      fm.textContent = `Found: ${d.found?.note || d.name}`;
+      el.querySelector('#findIn').value = '';
+      addLocal(d);
+    } catch { fm.textContent = 'Lost the connection while searching. Try again.'; }
+    finally { go.disabled = false; }
+  };
+  el.querySelector('#findGo').onclick = find;
+  el.querySelector('#findIn').onkeydown = e => { if (e.key === 'Enter') find(); };
   el.querySelector('#linkGo').onclick = async () => {
     const v = el.querySelector('#linkIn').value.trim();
     if (!v) return;
