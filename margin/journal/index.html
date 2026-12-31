@@ -122,7 +122,8 @@ body.over .home { visibility: hidden; }
 .orb { width: 132px; height: 132px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; transition: transform .12s, background .2s; position: relative; }
 .orb svg { width: 40px; height: 40px; }
 .orb.listening { background: var(--accent); color: var(--accent-ink); }
-.vopts { display: flex; gap: 26px; margin-top: 10px; }
+.vopts { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px 20px; margin-top: 10px; }
+.vopts select { font: inherit; font-size: 12px; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 4px; padding: 4px; }
 #vsrc { margin-top: 12px; }
 .orb.opening { background: var(--accent); color: var(--accent-ink); opacity: .55; animation: pulse 1s ease-in-out infinite; }
 .orb.thinking { background: var(--raised); color: var(--soft); animation: pulse 1.4s ease-in-out infinite; }
@@ -187,7 +188,7 @@ body.over .home { visibility: hidden; }
     <div class="ptop"><button class="ic" id="vclose" aria-label="Close"></button><span class="where" id="vwhere"></span><span style="width:44px"></span></div>
     <div class="vmodes"><button data-vmode="talk">Talk it over</button><button data-vmode="test">Test me</button></div>
     <div class="srcline" id="vsrc"></div>
-    <div class="vopts"><span class="sorts" id="vspeed"><button data-rate="1">1×</button><button data-rate="1.2">1.2×</button><button data-rate="1.4">1.4×</button></span><span class="sorts" id="vdepth"><button data-depth="quick">Quick</button><button data-depth="deep">Deep</button></span></div>
+    <div class="vopts"><span class="sorts" id="vspeed"><button data-rate="1">1×</button><button data-rate="1.2">1.2×</button><button data-rate="1.4">1.4×</button></span><span class="sorts" id="vdepth"><button data-depth="quick">Quick</button><button data-depth="deep">Deep</button></span><select id="vvoice" aria-label="Conversation voice"><option value="aura">Aura (default)</option><option value="pandora">Pandora</option><option value="luna">Luna</option><option value="athena">Athena</option><option value="hera">Hera</option><option value="thalia">Thalia</option><option value="auto">Auto / Alba</option></select><button id="vpace" aria-pressed="false">Long pauses</button></div>
     <div class="vmid">
       <button class="orb" id="orb" aria-label="Talk"></button>
       <div class="vstate" id="vstate">Tap to start</div>
@@ -793,13 +794,37 @@ const orb = $('orb'), voiceOut = $('voiceOut');
 function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
   Object.assign(V, { mode, source, sourceTitle, toNotes: !!opts.toNotes, about: opts.about || null, diaryEntry: !!opts.diaryEntry, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
   V.said = opts.greeting || opts.last || ''; // what you're answering
+  Object.assign(V, { session: {}, epoch: 0, pending: Promise.resolve(), closing: false, switching: false, unsaved: [], warm: null, log: [], log0: 0, after: null, follow: null, nextUp: null });
+  warmDiscussion();
   $('voice').classList.add('open'); setCover(true); document.body.style.overflow = 'hidden';
   renderVoice();
   // Opened by a tap on "Talk out loud" or "Test me": start straight away, no second tap.
   if (opts.start) { unlockAudio(); mode === 'test' ? startTest() : listen(); }
 }
-function closeVoice() {
-  vlog('close', V.state); flushLog();
+// Finish the mic's final thought and await all transcript writes before wrapping notes.
+async function closeVoice() {
+  if (V.closing || V.switching) return;
+  V.closing = true; V.epoch++;
+  vlog('close', V.state);
+  stopSpeaking();
+  const keep = V.mode === 'talk' && !!(L?.spoke || L?.flux?.heard);
+  if (L) stopListening(!keep, true);
+  V.state = 'closing'; renderVoice();
+  await V.pending;
+  if (V.unsaved.length) {
+    try {
+      while (V.unsaved.length) {
+        const result = await post('/e/' + V.entryId + '/say', { ...V.unsaved[0], saveOnly: true });
+        V.entryId = result.entry.id; V.unsaved.shift();
+      }
+    } catch {
+      V.closing = false; V.state = 'idle'; V.said = 'Couldn’t save your last thought. Tap End to retry.'; renderVoice(); return;
+    }
+  }
+  await flushLog();
+  finishCloseVoice();
+}
+function finishCloseVoice() {
   if (V.mode === 'talk' && V.source && !V.about && V.entryId && V.entryId !== 'new') { // what you said goes into your notes on it
     const show = V.toNotes || (V.from && entry?.id === V.from);
     const w = fetch(withKey(`${API}/e/${V.entryId}/wrap`), { method: 'POST', keepalive: true }).then(r => r.json()).catch(() => null);
@@ -828,19 +853,39 @@ function closeVoice() {
 }
 $('vclose').onclick = closeVoice; $('vend').onclick = closeVoice;
 document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = async () => {
+  if (V.closing || V.switching || V.unsaved.length || b.dataset.vmode === V.mode) return;
+  V.switching = true; V.epoch++;
+  stopSpeaking();
+  if (L) stopListening(!(V.mode === 'talk' && L.spoke), true);
+  V.state = 'closing'; renderVoice();
+  await V.pending;
+  if (V.unsaved.length) { V.switching = false; V.state = 'idle'; renderVoice(); return; }
+  await flushLog();
+  V.switching = false;
   // From a conversation about a text to "Test me": first turn what you said into notes and parts to be tested on.
   if (b.dataset.vmode === 'test' && V.mode === 'talk' && V.source && !V.about && V.entryId && V.entryId !== 'new') {
     if (V.state !== 'idle') { stopListening(true); stopSpeaking(); }
     const talkId = V.entryId;
     Object.assign(V, { mode: 'test', state: 'thinking', said: 'Turning our conversation into points to test you on…', heard: '', queue: [], i: 0, scores: [], entryId: 'new' }); renderVoice();
     const r = await post('/e/' + talkId + '/wrap', {}).catch(() => null);
-    if (V.mode !== 'test') return;
+    if (V.mode !== 'test' || V.closing) return;
     V.state = 'idle'; if (r?.notes) V.entryOnly = r.notes;
     unlockAudio(); return startTest();
   }
   if (V.state !== 'idle') { stopListening(true); stopSpeaking(); } Object.assign(V, { mode: b.dataset.vmode, diaryEntry: false, about: b.dataset.vmode === 'test' ? null : V.about, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' }); renderVoice(); });
 
-const vrate = () => +(store.get('voice-rate') || 1.2);
+const vrate = () => +(store.get('voice-rate') || 1);
+const vvoice = () => store.get('voice-conversation') || 'aura';
+const vpace = () => store.get('voice-pace') === 'patient' ? 'patient' : 'natural';
+$('vvoice').onchange = () => store.set('voice-conversation', $('vvoice').value);
+$('vpace').onclick = () => { store.set('voice-pace', vpace() === 'patient' ? 'natural' : 'patient'); renderVoice(); };
+function warmDiscussion() {
+  if (V.mode !== 'talk' || !V.source || V.closing) return;
+  const k = JSON.stringify([V.source, V.part || '']);
+  if (V.warm?.key === k && Date.now() - V.warm.at < 55000) return;
+  V.warm = { key: k, at: Date.now() };
+  post('/prepare', { source: V.source, part: V.part || '' }).catch(() => {});
+}
 const vdepth = () => store.get('voice-depth') || 'quick';
 document.querySelectorAll('[data-rate]').forEach(b => b.onclick = () => { store.set('voice-rate', b.dataset.rate); voiceOut.playbackRate = vrate(); renderVoice(); });
 document.querySelectorAll('[data-depth]').forEach(b => b.onclick = () => { store.set('voice-depth', b.dataset.depth); renderVoice(); });
@@ -848,23 +893,33 @@ function renderVoice() {
   document.querySelectorAll('[data-rate]').forEach(b => b.classList.toggle('on', +b.dataset.rate === vrate()));
   document.querySelectorAll('[data-depth]').forEach(b => b.classList.toggle('on', b.dataset.depth === vdepth()));
   $('vdepth').hidden = V.mode === 'test';
+  $('vvoice').value = vvoice();
+  $('vpace').setAttribute('aria-pressed', String(vpace() === 'patient'));
+  $('vpace').classList.toggle('on', vpace() === 'patient');
+  $('vend').disabled = V.closing || V.switching;
   document.querySelectorAll('[data-vmode]').forEach(b => b.classList.toggle('on', b.dataset.vmode === V.mode));
     const due = dueCards().filter(c => V.entryOnly ? c.entry === V.entryOnly : (!V.sourceTitle || c.source === V.sourceTitle)).length;
   $('vsrc').innerHTML = V.mode === 'test'
     ? `${V.sourceTitle ? 'On <b>' + esc(V.sourceTitle) + '</b>' : 'Everything you’ve kept'} · ${due} due · <button id="vpick">Change</button>`
     : V.diaryEntry ? `About <b>today’s entry</b>` : V.about === 'journal' ? `About <b>your journal</b>` : `About <b>${esc(V.sourceTitle || 'anything')}</b> · <button id="vpick">Change</button>`;
-  if ($('vpick')) $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.entryId = 'new'; V.queue = []; renderVoice(); });
+  if ($('vpick')) {
+    $('vpick').disabled = V.state !== 'idle' || V.closing || V.switching || !!V.unsaved.length;
+    $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.part = s?.part || ''; V.entryId = 'new'; V.queue = []; warmDiscussion(); renderVoice(); });
+  }
   orb.className = 'orb ' + V.state;
   orb.innerHTML = V.state === 'speaking' ? I.wave : I.mic;
-  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap for the next essay' : 'Tap to start', opening: 'Opening the mic…', listening: L?.flux && !L.flux.broken ? 'Listening… I’ll know when you’ve finished' : 'Listening… tap when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
+  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap for the next essay' : 'Tap to start', opening: 'Opening the mic…', listening: L?.flux && !L.flux.broken ? 'Listening… I’ll know when you’ve finished' : 'Listening… tap when you’re done', thinking: V.mode === 'talk' ? 'Thinking… · tap to interrupt' : 'Thinking…', speaking: 'Tap to interrupt', closing: 'Saving your conversation…' }[V.state];
   $('vprog').textContent = V.mode === 'test' && V.queue.length ? `${Math.min(V.i + 1, V.queue.length)} of ${V.queue.length}` : '';
   $('vlast').innerHTML = (V.heard ? `<div class="me">“${esc(V.heard)}”</div>` : '') + (V.said ? `<div class="ai">${esc(V.said)}</div>` : '');
 }
 orb.onclick = () => {
+  if (V.closing || V.switching || V.unsaved.length) return;
   unlockAudio();
   if (V.state === 'idle') return V.mode === 'test' ? (V.queue.length && V.i >= V.queue.length ? nextEssay() : startTest()) : listen();
   if (V.state === 'listening') return stopListening(false);
-  if (V.state === 'speaking') { vlog('interrupt'); stopSpeaking(); afterSpeech(); }
+  if (V.state === 'speaking' || (V.state === 'thinking' && V.mode === 'talk')) {
+    vlog('interrupt'); V.epoch++; stopSpeaking(); afterSpeech();
+  }
 };
 
 // iPhone only lets audio play after a tap; play a moment of silence on the first tap.
@@ -881,12 +936,12 @@ function unlockAudio() {
 
 let L = null; // current listening session
 // A small log of what the voice screen did, saved with the conversation so problems on the phone can be seen.
-function vlog(ev, d) { (V.log ||= []).push([Date.now() - (V.log0 ||= Date.now()), ev, d === undefined ? '' : String(d).slice(0, 160)]); }
+function vlog(ev, d) { (V.log ||= []).push([Date.now() - (V.log0 ||= Date.now()), ev, d === undefined ? '' : String(d).slice(0, 160)]); if (V.log.length > 400) V.log.shift(); }
 function flushLog() {
   const id = V.entryId, ev = V.log;
   if (!ev?.length || !id || id === 'new') return;
   V.log = []; V.log0 = 0;
-  fetch(withKey(`${API}/e/${id}/vlog`), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ events: ev, ua: navigator.userAgent }), keepalive: true }).catch(() => {});
+  return fetch(withKey(`${API}/e/${id}/vlog`), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ events: ev, ua: navigator.userAgent }), keepalive: true }).catch(() => {});
 }
 // Soft tones: rising when the mic opens, falling when your turn is sent.
 function blip(up) {
@@ -902,15 +957,17 @@ function blip(up) {
 // between pauses is sent off and transcribed, so little is left to do when you finish.
 const TURN_QUIET = 4000, CUT_QUIET = 700, MIN_PIECE = 2500;
 async function listen() {
-  if (V.state === 'opening' || L) return;
+  if (V.state === 'opening' || L || V.closing || V.switching || V.unsaved.length) return;
+  const session = V.session, epoch = V.epoch;
+  warmDiscussion();
   V.state = 'opening'; renderVoice();
   pauseBook();
   try { navigator.audioSession && (navigator.audioSession.type = 'play-and-record'); } catch {}
   let stream;
   const asked = Date.now();
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-  catch (x) { vlog('mic-error', x.name + ' ' + x.message); V.state = 'idle'; V.said = micError; renderVoice(); return; }
-  if (V.state !== 'opening' || !$('voice').classList.contains('open')) { stream.getTracks().forEach(t => t.stop()); return; } // closed meanwhile
+  catch (x) { if (session !== V.session || epoch !== V.epoch || V.closing) return; vlog('mic-error', x.name); V.state = 'idle'; V.said = micError; renderVoice(); return; }
+  if (session !== V.session || epoch !== V.epoch || V.closing || V.state !== 'opening' || !$('voice').classList.contains('open')) { stream.getTracks().forEach(t => t.stop()); return; } // closed meanwhile
   vlog('mic-open', Date.now() - asked + 'ms');
   const type = pickType();
   const l = L = { stream, type, started: Date.now(), spoke: false, lastLoud: 0, floor: null, pieces: [], seg: null };
@@ -947,11 +1004,11 @@ async function listen() {
       if (t < 500) { l.floor = Math.max(l.floor || 0, rms); return; }
       const loud = rms > Math.max(0.008, Math.min(l.floor || 0, 0.01) * 2.5); // floor capped: speaking straight away isn't "background
       orb.style.transform = `scale(${1 + Math.min(.18, rms * 3)})`;
-      if (loud) { if (!l.spoke) vlog('speech', rms.toFixed(3)); l.spoke = true; l.lastLoud = now; if (l.seg) l.seg.spoke = true; }
+      if (loud) { if (!l.spoke) vlog('speech', rms.toFixed(3)); l.spoke = true; l.lastLoud = now; if (l.seg) l.seg.spoke = true; l.flux?.resumeOnSound?.(); }
       // a natural pause: send what's been said so far and keep listening
       const live = l.flux && !l.flux.broken;
       if (!live && l.seg?.spoke && now - l.lastLoud > CUT_QUIET && now - l.seg.started > MIN_PIECE) { vlog('piece'); l.cut(); startSeg(); }
-      if (l.spoke && now - l.lastLoud > (live ? 10000 : TURN_QUIET)) { vlog('end', 'quiet'); stopListening(false); }
+      if (l.spoke && now - l.lastLoud > (live ? (vpace() === 'patient' ? 13000 : 10000) : (vpace() === 'patient' ? 6500 : TURN_QUIET))) { vlog('end', 'quiet'); stopListening(false); }
       if (!l.spoke && t > 30000) { vlog('end', 'no speech'); stopListening(false); }
       if (t > 600000) stopListening(false);
     }, 100);
@@ -962,7 +1019,7 @@ async function listen() {
 // If it fails, the turn falls back to the recorder + transcription above.
 function startFlux(l, stream) {
   const ctx = V.ctx; if (!ctx) return null;
-  const u = new URL(withKey(`${API}/listen`), location.href); u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  const u = new URL(withKey(`${API}/listen`), location.href); u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'; u.searchParams.set('pace', vpace());
   const ws = new WebSocket(u); ws.binaryType = 'arraybuffer';
   const fx = { ws, done: [], cur: '', heard: false, broken: false, queue: [], opened: 0 };
   const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain();
@@ -977,30 +1034,35 @@ function startFlux(l, stream) {
   const text = () => [...fx.done, fx.cur].join(' ').replace(/\s+/g, ' ').trim();
   const show = () => { const t = text(); if (t && L === l) { V.heard = t; $('vlast').innerHTML = `<div class="me">“${esc(t)}”</div>`; } };
   let endTimer = null, flushed = null;
+  const resume = () => { if (endTimer) { clearTimeout(endTimer); endTimer = null; vlog('live-resumed'); } };
+  fx.resumeOnSound = resume;
   setTimeout(() => { if (ws.readyState === 0) { vlog('live-slow'); fx.broken = true; try { ws.close(); } catch {} } }, 3000);
   ws.onopen = () => { fx.opened = Date.now(); vlog('live-open', Date.now() - l.started + 'ms'); };
   ws.onmessage = ev => {
     if (typeof ev.data !== 'string') return;
     let m; try { m = JSON.parse(ev.data); } catch { return; }
-    if (m.type === 'Error') { vlog('live-error', m.description || m.code); fx.broken = !fx.heard; return; }
+    if (m.type === 'Error') { vlog('live-error', m.description || m.code); fx.broken = true; return; }
     if (m.type !== 'TurnInfo') return;
+    if (m.event === 'EagerEndOfTurn') { if (L === l) warmDiscussion(); return; }
+    if (m.event === 'TurnResumed') resume();
     if (m.event === 'StartOfTurn' || m.event === 'Update' || m.event === 'TurnResumed') {
       if (fx.ended !== undefined && (m.turn_index ?? 0) <= fx.ended) return; // a late update for the turn that just ended
       if (m.transcript) { fx.cur = m.transcript; fx.heard = true; l.spoke = true; l.lastLoud = Date.now(); if (l.seg) l.seg.spoke = true; }
-      if (endTimer && (m.transcript || m.event === 'StartOfTurn')) { clearTimeout(endTimer); endTimer = null; vlog('live-resumed'); }
+      if (m.transcript || m.event === 'StartOfTurn') resume();
       show();
     }
     if (m.event === 'EndOfTurn') {
+      if (fx.ended !== undefined && (m.turn_index ?? 0) <= fx.ended) return;
       fx.ended = m.turn_index ?? 0;
       if (m.transcript) { fx.done.push(m.transcript); fx.heard = true; }
       fx.cur = ''; show();
       flushed?.();
       // a brief grace, in case they carry on: then their turn is over
-      if (L === l && !endTimer) endTimer = setTimeout(() => { endTimer = null; if (L === l) { vlog('end', 'live ' + (m.end_of_turn_confidence || 0).toFixed(2)); stopListening(false); } }, 350);
+      if (L === l && fx.heard && !endTimer) endTimer = setTimeout(() => { endTimer = null; if (L === l) { vlog('end', 'live ' + (m.end_of_turn_confidence || 0).toFixed(2)); stopListening(false); } }, vpace() === 'patient' ? 1100 : 700);
     }
   };
-  ws.onerror = () => { vlog('live-fail'); if (!fx.heard) fx.broken = true; };
-  ws.onclose = ev => { vlog('live-close', ev.code); flushed?.(); if (!fx.heard && L === l) fx.broken = true; };
+  ws.onerror = () => { vlog('live-fail'); fx.broken = true; };
+  ws.onclose = ev => { vlog('live-close', ev.code); flushed?.(); if (L === l) fx.broken = true; };
   const stopAudio = () => { try { proc.onaudioprocess = null; src.disconnect(); proc.disconnect(); mute.disconnect(); } catch {} };
   fx.close = () => { stopAudio(); clearTimeout(endTimer); try { ws.readyState === 1 && ws.send(JSON.stringify({ type: 'CloseStream' })); ws.close(); } catch {} };
   // Tapped to finish mid-thought: ask Flux for its last words (up to ~0.8 s), then hand over the text.
@@ -1014,15 +1076,16 @@ function startFlux(l, stream) {
   });
   return fx;
 }
-function stopListening(discard) {
+function stopListening(discard, saveOnly = false) {
   if (!L) return;
   const l = L; L = null;
+  const recorderDone = l.seg?.done || Promise.resolve();
   clearInterval(l.vad); orb.style.transform = '';
   try { l.src?.disconnect(); } catch {}
   l.discard = discard;
   // When you tap to finish, send the last stretch even if the level meter missed it: the transcriber decides.
   if (!discard && l.seg && Date.now() - l.seg.started > 800) l.seg.spoke = true;
-  if (!discard) blip(false);
+  if (!discard && !saveOnly) blip(false);
   vlog(discard ? 'mic-cancel' : 'mic-close', Math.round((Date.now() - l.started) / 100) / 10 + 's');
   const fx = l.flux;
   if (fx && !discard && !fx.broken && fx.heard) {
@@ -1036,16 +1099,27 @@ function stopListening(discard) {
     // if the live words came back empty after all, fall back to transcribing the recording
     l.pieces[0] = l.pieces[0].then(r => r || (seg ? seg.done.then(() => fetchJSON(`${API}/hear`, new Blob(seg.chunks, { type: (seg.rec.mimeType || l.type || 'audio/mp4').split(';')[0] })).then(x => x.json())).catch(() => ({ text: '' })) : { text: '' }));
   } else { fx?.close(); l.cut(); }
-  Promise.all(l.pieces).finally(() => l.stream.getTracks().forEach(t => t.stop()));
-  if (!discard) { V.state = 'thinking'; renderVoice(); onHeard(l); }
+  // Release iPhone's microphone as soon as the local recorder has flushed, not
+  // after the network transcription/upload. The same audio element is reused.
+  l.micClosed = recorderDone.finally(() => l.stream.getTracks().forEach(t => t.stop()));
+  if (!discard) {
+    V.turnEndAt = l.lastLoud || Date.now();
+    if (!saveOnly) { V.state = 'thinking'; renderVoice(); }
+    const session = V.session, epoch = V.epoch, mode = V.mode;
+    V.pending = V.pending.catch(() => {}).then(() => onHeard(l, session, epoch, mode, saveOnly)).catch(() => {});
+  }
 }
-async function onHeard(l) {
+async function onHeard(l, session, epoch, mode, saveOnly) {
+  const active = () => session === V.session && epoch === V.epoch && !V.closing && !V.switching;
   const got = await Promise.all(l.pieces);
+  await l.micClosed;
+  if (V.session !== session) return;
   const text = got.map(g => g.text || '').join(' ').replace(/\s+/g, ' ').trim();
   const audio = got.map(g => g.file).filter(Boolean);
   vlog('heard', `${got.length} pieces, ${text.length} chars`);
-  if (!text) { V.state = 'idle'; $('vstate').textContent = 'I didn’t hear anything · tap to try again'; orb.className = 'orb'; return; }
-  V.heard = text;
+  if (!text) { if (active()) { V.state = 'idle'; $('vstate').textContent = 'I didn’t hear anything · tap to try again'; orb.className = 'orb'; } return; }
+  if (active()) V.heard = text;
+  if (mode === 'test' && !active()) return;
   try {
     if (V.mode === 'test' && V.after === 'ask-next') { // answering "next essay, or talk about this one?"
       V.after = null;
@@ -1057,12 +1131,14 @@ async function onHeard(l) {
       const id = V.follow; V.follow = null;
       const res = await post(`/review/${id}?follow=1`, { text, audio });
       if (res.entry?.id) V.entryId = res.entry.id;
-      return continueTest(res.say);
+      if (active()) return continueTest(res.say);
+      return;
     }
     if (V.mode === 'test') {
       const card = V.queue[V.i];
       const res = await post(`/review/${card.id}`, { text, audio });
       if (res.entry?.id) V.entryId = res.entry.id; // the essay's conversation, where this catch-up is kept
+      if (!active()) return;
       if (res.intent === 'next_chapter') return nextEssay(res.say);
       if (res.intent === 'talk') return switchToTalk(res.say);
       if (res.intent === 'stop') { V.i = V.queue.length; V.after = null; V.said = res.say + (V.scores.length ? ' ' + summaryLine() : ''); renderVoice(); return say(V.said); }
@@ -1072,13 +1148,21 @@ async function onHeard(l) {
       return continueTest(res.say);
     }
     const body = { text, audio, mode: 'talk', quick: vdepth() === 'quick' };
-    if (V.greeting) { body.greeting = V.greeting; V.greeting = ''; }
+    if (V.greeting) { body.greeting = V.greeting; }
     if (V.entryId === 'new') Object.assign(body, { source: V.source || undefined, part: V.part || undefined, about: V.about || undefined });
+    V.unsaved.push(body);
+    const remember = id => { V.entryId = id; V.unsaved = V.unsaved.filter(b => b !== body); V.greeting = ''; };
+    if (V.unsaved[0] !== body) throw new Error('An earlier turn still needs saving.');
+    if (saveOnly || V.closing || V.switching || !active()) {
+      const result = await post('/e/' + V.entryId + '/say', { ...body, saveOnly: true });
+      remember(result.entry.id); return;
+    }
     const r = await fetch(withKey(`${API}/e/${V.entryId}/say?stream=1`), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
-    // Speak each sentence as it arrives.
-    const q = speakQueue();
-    V.said = ''; renderVoice();
+    // Keep consuming the stream after an interrupt so the conversation saves,
+    // but never enqueue stale speech or re-open the microphone from an old turn.
+    let q = null, completed = false;
+    if (active()) { V.said = ''; renderVoice(); }
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
     for (;;) {
       const { done, value } = await rd.read(); if (done) break;
@@ -1089,50 +1173,85 @@ async function onHeard(l) {
         if (!line.trim()) continue;
         const m = JSON.parse(line);
         if (m.error) throw new Error(m.error);
-        if (m.s) { if (!V.said) vlog('first-sentence'); V.said += (V.said ? ' ' : '') + m.s; q.add(m.s); $('vlast').innerHTML = `<div class="me">“${esc(V.heard)}”</div><div class="ai">${esc(V.said)}</div>`; }
-        if (m.done) { V.entryId = m.entry.id; vlog('reply-done'); }
+        if (m.saved) { remember(m.id); vlog('turn-saved', m.ms); }
+        if (m.stage) vlog(m.stage, m.ms);
+        if (m.s && active()) {
+          if (!q) { vlog('first-sentence', Date.now() - V.turnEndAt); q = speakQueue(); }
+          V.said += (V.said ? ' ' : '') + m.s; q.add(m.s);
+          $('vlast').innerHTML = `<div class="me">“${esc(V.heard)}”</div><div class="ai">${esc(V.said)}</div>`;
+        }
+        if (m.done) { remember(m.entry.id); completed = true; vlog('reply-done'); }
       }
     }
-    q.end();
-  } catch (x) { vlog('error', x.message); stopSpeaking(); V.state = 'idle'; V.said = x.message === 'private' ? 'Your key isn’t valid here.' : 'Something went wrong: ' + x.message; renderVoice(); }
+    if (!completed) throw new Error('Reply connection ended early.');
+    if (active()) { if (q) q.end(); else afterSpeech(); }
+  } catch (x) {
+    vlog('turn-error');
+    if (active()) { stopSpeaking(); V.state = 'idle'; V.said = V.unsaved.length ? 'Couldn’t save your words. Tap End to retry.' : 'The reply was interrupted. Your words have been saved. Tap to continue.'; renderVoice(); }
+  }
 }
 // Plays sentences in order as they come; the next is fetched while one plays.
 function speakQueue() {
-  const token = V.sayToken = {}, items = [];
-  let ended = false, playing = false, i = 0, fallback = false;
+  stopSpeaking();
+  const token = V.sayToken = {}, items = [], controller = new AbortController();
+  const voice = vvoice();
+  let ended = false, playing = false, i = 0, fallback = false, release = null;
+  const live = () => V.sayToken === token && !V.closing && !V.switching;
+  V.cancelAudio = () => { controller.abort(); release?.(); };
   try { navigator.audioSession && (navigator.audioSession.type = 'playback'); } catch {}
+  const prefetch = () => {
+    const next = items[i];
+    if (!next || !i || next.job || fallback || !live()) return;
+    next.job = ttsBlob(next.text, voice, controller.signal).catch(() => null);
+  };
+  const actualStart = () => {
+    if (!live()) return;
+    if (V.state !== 'speaking') { V.state = 'speaking'; vlog('voice-start', Date.now() - (V.turnEndAt || Date.now())); renderVoice(); }
+  };
   const pump = async () => {
-    if (playing || V.sayToken !== token) return;
-    if (i >= items.length) { if (ended) afterSpeech(); return; }
+    if (playing || !live()) return;
+    if (i >= items.length) { if (ended) { V.cancelAudio = null; V.sayToken = null; afterSpeech(); } return; }
     playing = true;
     const it = items[i++];
+    let objectURL = null;
     try {
       if (fallback) throw new Error('fallback');
-      // A sentence already made plays at once; otherwise stream it, so it starts as soon as the first audio arrives.
-      const src = it.ready ? (it.b ? URL.createObjectURL(it.b) : null) : withKey(`${API}/tts?text=${encodeURIComponent(it.text)}`);
-      if (src) {
-        if (V.state !== 'speaking') { V.state = 'speaking'; renderVoice(); vlog('voice-start', it.ready ? 'made' : 'stream'); }
-        voiceOut.src = src;
-        voiceOut.preservesPitch = voiceOut.webkitPreservesPitch = true;
-        voiceOut.defaultPlaybackRate = voiceOut.playbackRate = vrate();
-        await new Promise((res, rej) => { voiceOut.onended = res; voiceOut.onerror = rej; voiceOut.play().catch(rej); });
-      } else throw new Error('no voice');
-    } catch (x) {
-      if (!fallback) vlog('voice-fallback', x?.message);
+      let src;
+      if (it.job) {
+        const b = await it.job;
+        if (!live()) return;
+        if (!b) throw new Error('tts');
+        src = objectURL = URL.createObjectURL(b);
+      } else src = withKey(`${API}/tts?text=${encodeURIComponent(it.text)}&voice=${encodeURIComponent(voice)}`);
+      prefetch();
+      if (!live()) return;
+      voiceOut.src = src;
+      voiceOut.preservesPitch = voiceOut.webkitPreservesPitch = true;
+      voiceOut.defaultPlaybackRate = voiceOut.playbackRate = vrate();
+      await new Promise((res, rej) => {
+        release = res; voiceOut.onplaying = actualStart; voiceOut.onended = res;
+        voiceOut.onerror = () => rej(new Error('tts'));
+        voiceOut.play().catch(rej);
+      });
+    } catch {
+      if (!live()) return;
+      if (!fallback) vlog('voice-fallback');
       fallback = true;
-      if (V.state !== 'speaking') { V.state = 'speaking'; renderVoice(); }
-      if (window.speechSynthesis && V.sayToken === token) await new Promise(res => { const u = new SpeechSynthesisUtterance(it.text); u.rate = Math.min(1.5, vrate()); u.voice = speechSynthesis.getVoices().find(v => /en-GB/.test(v.lang)) || null; u.onend = res; u.onerror = res; speechSynthesis.speak(u); });
+      controller.abort(); // no more paid look-ahead if we're using the phone's voice
+      if (window.speechSynthesis) await new Promise(res => {
+        release = res; const u = new SpeechSynthesisUtterance(it.text);
+        u.rate = Math.min(1.5, vrate()); u.voice = speechSynthesis.getVoices().find(v => /en-GB/.test(v.lang)) || null;
+        u.onstart = actualStart; u.onend = res; u.onerror = res; speechSynthesis.speak(u);
+      });
+    } finally {
+      if (objectURL) URL.revokeObjectURL(objectURL);
+      if (V.sayToken === token) { release = null; voiceOut.onplaying = voiceOut.onended = voiceOut.onerror = null; }
+      playing = false;
+      if (live()) pump();
     }
-    playing = false;
-    if (V.sayToken === token) pump();
   };
   return {
-    add(text) {
-      const it = { text };
-      // the first sentence streams; later ones are made in the background while earlier ones play
-      if (items.length) ttsBlob(text).then(b => { it.b = b; it.ready = true; }, () => {});
-      items.push(it); pump();
-    },
+    add(text) { if (!live() || !text.trim()) return; items.push({ text }); if (playing) prefetch(); else pump(); },
     end() { ended = true; pump(); },
   };
 }
@@ -1157,38 +1276,22 @@ function pieces(text) {
   if (f.length > 90 && c > 0 && c < 80) out.splice(0, 1, f.slice(0, c + 1), f.slice(c + 2));
   return out;
 }
-const ttsBlob = t => fetch(withKey(API + '/tts'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: t }) })
+const ttsBlob = (text, voice, signal) => fetch(withKey(API + '/tts'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, voice }), signal })
   .then(r => { if (!r.ok) throw new Error('tts'); return r.blob(); });
 async function say(text) {
-  V.state = 'speaking'; renderVoice();
-  try { navigator.audioSession && (navigator.audioSession.type = 'playback'); } catch {}
-  const token = V.sayToken = {};
-  try {
-    const ps = pieces(text), jobs = [];
-    const get = i => (jobs[i] ||= ttsBlob(ps[i]));
-    for (let i = 0; i < ps.length; i++) {
-      const b = await get(i);
-      if (i + 1 < ps.length) get(i + 1); // make the next piece while this one plays
-      if (V.sayToken !== token) return;
-      voiceOut.src = URL.createObjectURL(b);
-      await new Promise((res, rej) => { voiceOut.onended = res; voiceOut.onerror = rej; voiceOut.play().catch(rej); });
-      if (V.sayToken !== token) return;
-    }
-    afterSpeech();
-  } catch {
-    if (V.sayToken !== token) return;
-    // Fall back to the phone's own voice.
-    if (!window.speechSynthesis) return afterSpeech();
-    const u = new SpeechSynthesisUtterance(text);
-    u.voice = speechSynthesis.getVoices().find(v => /en-GB/.test(v.lang)) || null;
-    u.onend = () => afterSpeech();
-    speechSynthesis.speak(u);
-  }
+  if (V.closing || V.switching || !$('voice').classList.contains('open')) return;
+  V.state = 'thinking'; renderVoice();
+  const q = speakQueue(); for (const p of pieces(text)) q.add(p); q.end();
 }
-function stopSpeaking() { V.sayToken = null; voiceOut.onended = null; voiceOut.pause(); try { speechSynthesis.cancel(); } catch {} }
+function stopSpeaking() {
+  V.sayToken = null; V.cancelAudio?.(); V.cancelAudio = null;
+  voiceOut.onplaying = voiceOut.onended = voiceOut.onerror = null; voiceOut.pause();
+  voiceOut.removeAttribute('src'); voiceOut.load();
+  try { speechSynthesis.cancel(); } catch {}
+}
 function afterSpeech() {
-  if (!$('voice').classList.contains('open')) return;
-  vlog('voice-end'); flushLog();
+  if (V.closing || V.switching || !$('voice').classList.contains('open')) return;
+  vlog('voice-end');
   if (V.mode === 'test' && V.i >= V.queue.length && V.after !== 'ask-next' && !V.follow) { V.state = 'idle'; renderVoice(); renderHomeQuiet(); return; }
   listen();
 }
@@ -1243,9 +1346,11 @@ async function switchToTalk(line) {
   return say(line);
 }
 async function startTest(lead) {
+  const session = V.session;
   V.said = V.said || 'One moment…'; renderVoice();
   cards = await api('/cards').catch(() => cards);
   index = await api('').catch(() => index);
+  if (V.session !== session || V.closing || V.switching || V.mode !== 'test') return;
   let pool = cards.filter(c => V.entryOnly ? c.entry === V.entryOnly : (!V.sourceTitle || c.source === V.sourceTitle));
   let due = pool.filter(c => c.due <= Date.now()).sort((a, b) => a.due - b.due);
   let intro;
