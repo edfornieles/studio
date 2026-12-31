@@ -301,15 +301,29 @@ function entryPreview(e) {
   return s.length <= 140 ? s : s.slice(0, 140).replace(/\s+\S*$/, '') + '…';
 }
 
+// The early transcript write, the completed reply and End can be close
+// together. Workers KV allows only one write per key per second. Retry a
+// rate-limited write without delaying speech or changing the stored format.
+async function putJournal(env, key, value) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await env.FILES.put(key, value); }
+    catch (error) {
+      if (attempt >= 2 || !/429|too many requests|rate limit/i.test(String(error?.message || error))) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1100 * (attempt + 1)));
+    }
+  }
+}
+
 async function saveEntry(env, L, e) {
   e.updated = Date.now();
-  await env.FILES.put(`library/_journal/${L}/e/${e.id}.json`, JSON.stringify(e));
+  await putJournal(env, `library/_journal/${L}/e/${e.id}.json`, JSON.stringify(e));
   const key = `library/_journal/${L}/index.json`;
   const idx = ((await env.FILES.get(key, 'json')) || []).filter(x => x.id !== e.id);
   idx.unshift({ id: e.id, kind: e.kind || 'journal', source: e.source ? { id: e.source.id, title: e.source.title, author: e.source.author || "", part: e.source.part || "" } : null, date: e.date, title: e.title || '', preview: entryPreview(e),
     kept: e.keepers.filter(k => k.status === 'kept').length, parts: (e.parts || []).length, partsKept: !!e.partsKept, updated: e.updated });
   idx.sort((a, b) => b.date.localeCompare(a.date) || b.updated - a.updated);
-  await env.FILES.put(key, JSON.stringify(idx));
+  await putJournal(env, key, JSON.stringify(idx));
+  if (e.kind === 'notes' && e.source?.id) forgetDiscussion(L, e.source.id);
 }
 
 async function loadEntry(env, L, id, create) {
@@ -701,15 +715,17 @@ async function sourceContext(env, L, source, limit = 150000) {
     const secs = man?.sections || [];
     // The narrated text itself: the whole thing when it fits (an essay), otherwise the part they mean.
     const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    const texts = secs.length <= 12 ? await Promise.all(secs.map(sec => env.FILES.get(`library/${source.book}/text/${sec.id}.txt`).catch(() => null))) : [];
+    const sec = source.part && secs.find(x => norm(x.title) === norm(source.part));
+    const texts = !sec && secs.length <= 12 ? await Promise.all(secs.map(sec => env.FILES.get(`library/${source.book}/text/${sec.id}.txt`).catch(() => null))) : [];
     if (texts.length && texts.every(Boolean) && texts.reduce((n, t) => n + t.length, 0) <= limit)
       return `The full text${secs.length > 1 ? ' (in parts)' : ''}:\n<source>\n${secs.map((sec, i) => (secs.length > 1 ? `## ${sec.title}\n` : '') + texts[i]).join('\n\n')}\n</source>`;
-    const sec = source.part && secs.find(x => norm(x.title) === norm(source.part));
     const one = sec && await env.FILES.get(`library/${source.book}/text/${sec.id}.txt`).catch(() => null);
     const lines = [];
-    for (const sec of (man?.sections || []).slice(0, 120)) {
-      const sm = await env.FILES.get(`library/_summaries/${source.book}/${sec.id}.json`, 'json');
-      lines.push(`${sec.title}${sm ? ': ' + sm.summary : ''}`);
+    // Read independent summaries concurrently in bounded batches.
+    for (let i = 0; i < Math.min(secs.length, 120); i += 12) {
+      const batch = secs.slice(i, i + 12);
+      const summaries = await Promise.all(batch.map(s => env.FILES.get(`library/_summaries/${source.book}/${s.id}.json`, 'json').catch(() => null)));
+      batch.forEach((s, j) => lines.push(`${s.title}${summaries[j] ? ': ' + summaries[j].summary : ''}`));
     }
     const list = lines.length ? `Chapters of the book (with summaries where available):\n${lines.join('\n')}`.slice(0, 30000) : '';
     return one ? `${list}\n\nText of "${sec.title}":\n<source>\n${one.slice(0, limit)}\n</source>` : list;
@@ -736,6 +752,38 @@ async function notesOn(env, L, sourceId, except, part) {
   const es = await Promise.all(ids.map(id => env.FILES.get(`library/_journal/${L}/e/${id}.json`, 'json')));
   return es.filter(Boolean).map(e => `--- Notes, ${e.date.slice(0, 10)}${e.title ? ' (' + e.title + ')' : ''} ---\n` + e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
     + ((e.parts || []).length ? '\nParts:\n' + e.parts.map((p, n) => `${n + 1}. ${p.title}: ${p.points.join(' ')}${p.mine.length ? ' (his link: ' + p.mine.join(' ') + ')' : ''}`).join('\n') : '')).join('\n\n');
+}
+
+// A small, listener-scoped, short-lived in-memory cache (no new persistent
+// storage). Warm it on the voice screen before the user finishes speaking.
+// Isolate reuse is opportunistic: a cache miss still uses the normal path.
+const discussionCache = new Map();
+const DISCUSSION_TTL = 90_000;
+function discussionKey(L, source, exclude = '') { return JSON.stringify([L, source.id, source.part || '', exclude]); }
+function forgetDiscussion(L, sourceId) {
+  for (const k of discussionCache.keys()) {
+    const [listener, id] = JSON.parse(k);
+    if (listener === L && id === sourceId) discussionCache.delete(k);
+  }
+}
+async function preparedDiscussion(env, L, source, exclude = '') {
+  const key = discussionKey(L, source, exclude), hit = discussionCache.get(key);
+  if (hit && hit.until > Date.now()) return hit.value;
+  const [notes, text] = await Promise.all([
+    notesOn(env, L, source.id, exclude, source.part),
+    sourceContext(env, L, source, 100000),
+  ]);
+  // Cache only resolved data, not a Promise doing I/O in a different Worker request.
+  for (const [k, v] of discussionCache) if (v.until <= Date.now()) discussionCache.delete(k);
+  if (discussionCache.size >= 16) discussionCache.delete(discussionCache.keys().next().value);
+  const value = { notes, text };
+  discussionCache.set(key, { until: Date.now() + DISCUSSION_TTL, value });
+  return value;
+}
+function wantsDiary(text) {
+  // Keep the diary available for the user's explicit personal connections;
+  // Deep mode retains the previous broader retrieval on every turn.
+  return /\b(my diary|my journal|my life|my work|my project|my mother|my father|my sister|my family|i wrote|i recorded|i mentioned|i remember saying|previous entr(?:y|ies)|what (?:have i|did i) (?:say|write|think)|relate.*(?:me|myself))\b/i.test(text);
 }
 
 const PARTS_SCHEMA = {
@@ -842,43 +890,47 @@ async function claudeStream(env, body, onText) {
 const TURN_TAKING = `How to take your turn. This is a conversation, heard not read: about 25 words is ten seconds of listening.
 - One point per turn, the most interesting one. Leave the rest unsaid; they can ask, or it can come up later.
 - Match them. A few words from them ("yeah, exactly", "hmm, not sure", "maybe") gets one or two sentences back. A developed thought gets 30 to 70 words. Go longer, up to 120, only when they ask you to explain or remind them of something.
-- Start with your own thought. Do not open by restating, praising or grading what they said ("So you...", "That's a sharp point", "You're close", "Fair").
+- Start with your own thought: a surprising detail, an implication, a connection or a disagreement grounded in the text. Don't just mirror the speaker, offer generic encouragement, or grade them ("So you...", "That's a sharp point", "You're close", "Fair").
+- Let a conversational acknowledgment be brief; not every hesitation is an invitation to give a new speech. Don't pretend to know a passage that isn't available. Make a distinction between the author and your own interpretation.
 - Do not make a habit of questions. Most turns end on something they can pick up or push against. Ask only when you want to know the answer, one at a time, and not if your last turn ended with one.
 - When they hesitate, do not answer with a new argument: say the same thing more simply, offer one concrete detail, or leave room. When they agree, add a small turn of your own or let it rest. When they disagree, say where you stand in a sentence or two, and change your mind if they are right.
 - Vary how you begin and how long you go on. Earlier turns of yours in this conversation may be longer than this; do not copy them.`;
-async function talkRequest(env, L, e, mode) {
+async function talkRequest(env, L, e, mode, quick = false) {
   let ctx = '';
+  const lastSaid = e.turns.filter(t => t.role === 'me').slice(-2).map(t => t.text).join(' ');
   const aboutJournal = e.about === 'journal', diaryEntry = (e.kind || 'journal') === 'journal';
+  // Begin independent diary work in parallel. Don't embed every ordinary book
+  // question in Quick mode; personal questions and Deep still recall the diary.
+  const diaryJob = mode !== 'test' && (!quick || !e.source || wantsDiary(lastSaid))
+    ? Promise.all([e.source || aboutJournal || diaryEntry ? '' : diaryRecent(env, L).catch(() => ''), diaryRefs(env, L, lastSaid, aboutJournal ? 6 : e.source ? 2 : 3, aboutJournal ? 0.5 : e.source ? 0.62 : 0.55, aboutJournal ? 6 : e.source ? 0 : 3, (e.diaryKeep ||= [])).catch(() => '')])
+    : Promise.resolve(['', '']);
   if (diaryEntry) {
-    const life = await getLife(env, L).catch(() => null);
-    ctx = `This is a diary entry they are making today (${e.date.slice(0, 10)}), continued out loud.\n\nWhat you know of their life (threads, experiments, people):\n${life ? lifeSummary(life) : '(nothing yet)'}\n\nTheir latest handwritten diary entries:\n${await diaryRecent(env, L, 3).catch(() => '') || '(none)'}`;
+    const [life, recent] = await Promise.all([getLife(env, L).catch(() => null), diaryRecent(env, L, 3).catch(() => '')]);
+    ctx = `This is a diary entry they are making today (${e.date.slice(0, 10)}), continued out loud.\n\nWhat you know of their life (threads, experiments, people):\n${life ? lifeSummary(life) : '(nothing yet)'}\n\nTheir latest handwritten diary entries:\n${recent || '(none)'}`;
   } else if (aboutJournal) {
     const base = `library/_journal/${L}/`;
     const idx = (await env.FILES.get(base + 'index.json', 'json')) || [];
-    const js = idx.filter(x => (x.kind || 'journal') === 'journal').slice(0, 12), texts = [];
-    for (const x of js) { const j = await env.FILES.get(base + 'e/' + x.id + '.json', 'json'); if (j) texts.push(`[${x.date.slice(0, 10)} · ${x.title}]\n${j.turns.filter(t => t.role === 'me').map(t => t.text).join(' ').slice(0, 6000)}`); }
-    const life = await getLife(env, L);
+    const js = idx.filter(x => (x.kind || 'journal') === 'journal').slice(0, 12);
+    const [entries, life, recent] = await Promise.all([Promise.all(js.map(x => env.FILES.get(base + 'e/' + x.id + '.json', 'json'))), getLife(env, L), diaryRecent(env, L, 6).catch(() => '')]);
+    const texts = entries.flatMap((j, i) => j ? [`[${js[i].date.slice(0, 10)} · ${js[i].title}]\n${j.turns.filter(t => t.role === 'me').map(t => t.text).join(' ').slice(0, 6000)}`] : []);
     const notes = idx.filter(x => x.kind === 'notes').slice(0, 15).map(x => `${x.date.slice(0, 10)}: ${x.source?.title || ''}${x.source?.part ? ' — ' + x.source.part : ''}`).join('\n');
-    ctx = `The record kept from their journal and diary:\n${lifeSummary(life, true) || '(nothing recorded yet)'}\n\nTheir recent Jabber journal entries:\n${texts.join('\n\n') || '(none)'}\n\nTheir latest handwritten diary entries:\n${await diaryRecent(env, L, 6).catch(() => '') || '(none)'}\n\nWhat they have been reading (notes):\n${notes || '(none)'}`;
+    ctx = `The record kept from their journal and diary:\n${lifeSummary(life, true) || '(nothing recorded yet)'}\n\nTheir recent Jabber journal entries:\n${texts.join('\n\n') || '(none)'}\n\nTheir latest handwritten diary entries:\n${recent || '(none)'}\n\nWhat they have been reading (notes):\n${notes || '(none)'}`;
   } else if (e.source) {
-    ctx = `They want to talk about ${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}.\n\n${e.source.part ? 'In particular: ' + e.source.part + '.\n' : ''}Their notes on it:\n${(await notesOn(env, L, e.source.id, e.id, e.source.part)) || '(no notes yet)'}\n\n${await sourceContext(env, L, e.source, 100000)}`;
+    const prepared = await preparedDiscussion(env, L, e.source, e.kind === 'notes' ? e.id : '');
+    ctx = `They want to talk about ${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}.\n\n${e.source.part ? 'In particular: ' + e.source.part + '.\n' : ''}Their notes on it:\n${prepared.notes || '(no notes yet)'}\n\n${prepared.text}`;
   } else {
     const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
     const cards = (await env.FILES.get(`library/_journal/${L}/cards.json`, 'json')) || [];
     ctx = `Recent journal entries and notes:\n${idx.filter(x => x.id !== e.id).slice(0, 15).map(x => `${x.date.slice(0, 10)} [${x.kind || 'journal'}${x.source ? ': ' + x.source.title : ''}] ${x.title}: ${x.preview}`).join('\n') || '(none)'}\n\nThings they have chosen to remember:\n${cards.slice(0, 40).map(c => `- ${c.source ? c.source + ': ' : ''}${c.text}`).join('\n') || '(none)'}`;
   }
-  const lastSaid = e.turns.filter(t => t.role === 'me').slice(-2).map(t => t.text).join(' ');
-  let diary = '';
-  if (mode !== 'test') {
-    const [rec, refs] = await Promise.all([e.source || aboutJournal || diaryEntry ? '' : diaryRecent(env, L).catch(() => ''), diaryRefs(env, L, lastSaid, aboutJournal ? 6 : e.source ? 2 : 3, aboutJournal ? 0.5 : e.source ? 0.62 : 0.55, aboutJournal ? 6 : e.source ? 0 : 3, (e.diaryKeep ||= [])).catch(() => '')]);
-    diary = [rec && `Their latest diary entries (a Google Doc they also write in by hand):\n${rec}`, refs && `Older diary entries that relate to what they just said:\n${refs}`].filter(Boolean).join('\n\n');
-  }
+  const [rec, refs] = await diaryJob;
+  const diary = [rec && `Their latest diary entries (a Google Doc they also write in by hand):\n${rec}`, refs && `Older diary entries that relate to what they just said:\n${refs}`].filter(Boolean).join('\n\n');
   const msgs = [];
   for (const t of e.turns) { const role = t.role === 'claude' ? 'assistant' : 'user'; if (msgs.length && msgs.at(-1).role === role) msgs.at(-1).content += '\n\n' + (t.text || ''); else msgs.push({ role, content: t.text || '(silence)' }); }
   if (!msgs.length || msgs[0].role !== 'user') msgs.unshift({ role: 'user', content: '(starts talking)' });
   return {
-    model: mode === 'test' ? FAST_MODEL : MODEL, // discussion gets the stronger model; the reply is streamed so it starts quickly anyway
-    max_tokens: 1500,
+    model: mode === 'test' || quick ? FAST_MODEL : MODEL,
+    max_tokens: quick ? 480 : 1500,
     output_config: { effort: 'low' },
     system: [
       { type: 'text', text: `You are a spoken conversation partner in Jabber Journal. Everything you write is read aloud, so write the way people talk: no lists, no markdown, no headings, no parenthetical asides. Their words reach you through speech recognition, so forgive slips.
@@ -972,18 +1024,19 @@ async function recordCatchUp(env, L, c, answer, audio, say, intent, ask = '') {
 // Speech for replies. Jabber's narrator voice ("alba", Kyutai Pocket TTS) is
 // used when a voice server is connected (library/_voice.json: {url, token});
 // otherwise Cloudflare's Aura voice. The app falls back to the phone's own voice.
-async function speak(env, text) {
+const AURA_VOICES = new Set(['pandora', 'luna', 'athena', 'hera', 'thalia']);
+async function speak(env, text, voice = 'auto') {
   const cfg = (await env.FILES.get('library/_voice.json', 'json')) || {};
-  if (cfg.url) {
+  if (cfg.url && (voice === 'auto' || voice === 'alba')) {
     try {
       const r = await fetch(cfg.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(cfg.token ? { authorization: 'Bearer ' + cfg.token } : {}) }, body: JSON.stringify({ text, voice: cfg.voice || 'alba' }), signal: AbortSignal.timeout(20000) });
       if (r.ok) return new Response(r.body, { headers: { 'content-type': r.headers.get('content-type') || 'audio/mpeg', 'x-voice': cfg.voice || 'alba', 'cache-control': 'no-store' } });
     } catch { /* fall through */ }
   }
   if (!env.AI) throw err('No voice available.', 503);
-  const out = await env.AI.run('@cf/deepgram/aura-2-en', { text: text.slice(0, 1900), speaker: cfg.aura || 'pandora', encoding: 'mp3' }, { returnRawResponse: true });
+  const out = await env.AI.run('@cf/deepgram/aura-2-en', { text: text.slice(0, 1900), speaker: AURA_VOICES.has(voice) ? voice : cfg.aura || 'pandora', encoding: 'mp3' }, { returnRawResponse: true });
   if (!out.ok) throw err('Voice failed (' + out.status + ')', 502);
-  return new Response(out.body, { headers: { 'content-type': 'audio/mpeg', 'x-voice': 'aura:' + (cfg.aura || 'pandora'), 'cache-control': 'no-store' } });
+  return new Response(out.body, { headers: { 'content-type': 'audio/mpeg', 'x-voice': 'aura:' + (AURA_VOICES.has(voice) ? voice : cfg.aura || 'pandora'), 'cache-control': 'no-store' } });
 }
 
 async function audioIn(req) {
@@ -1083,6 +1136,14 @@ async function journal(req, env, path, L, url, ctx) {
       }
       return json(out.sort((a, b) => a.date.localeCompare(b.date)));
     }
+    if (parts[0] === 'prepare' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}));
+      const source = typeof body.source === 'string' && body.source.length <= 200 && await resolveSource(env, L, body.source);
+      if (!source) return json({ error: 'Unknown source.' }, 404);
+      if (body.part) source.part = String(body.part).slice(0, 200);
+      await preparedDiscussion(env, L, source);
+      return json({ ok: true });
+    }
     if (parts[0] === 'listen' && (req.headers.get('upgrade') || '').toLowerCase() === 'websocket') {
       // Live speech recognition with end-of-turn detection: the phone streams 16 kHz PCM,
       // Flux sends back the words as they're said and says when a thought is finished.
@@ -1090,18 +1151,21 @@ async function journal(req, env, path, L, url, ctx) {
       const q = url.searchParams;
       return env.AI.run('@cf/deepgram/flux', {
         encoding: 'linear16', sample_rate: '16000',
-        eot_threshold: q.get('eot') || '0.8', eot_timeout_ms: q.get('timeout') || '6000',
+        // Eager events only prepare context. Never speak until final EndOfTurn.
+        // A hard timeout is deliberately generous for someone thinking aloud.
+        eot_threshold: q.get('pace') === 'patient' ? '0.9' : '0.85',
+        eager_eot_threshold: '0.55', eot_timeout_ms: q.get('pace') === 'patient' ? '9000' : '6500',
       }, { websocket: true });
     }
     if (parts[0] === 'tts' && req.method === 'GET') { // streamed, so an <audio> element can start playing as it arrives
       const text = (url.searchParams.get('text') || '').trim();
       if (!text) return json({ error: 'text' }, 400);
-      return await speak(env, text.slice(0, 1900));
+      return await speak(env, text.slice(0, 1900), url.searchParams.get('voice') || 'auto');
     }
     if (parts[0] === 'tts' && req.method === 'POST') {
-      const { text = '' } = await req.json().catch(() => ({}));
+      const { text = '', voice = 'auto' } = await req.json().catch(() => ({}));
       if (!text.trim()) return json({ error: 'text' }, 400);
-      return await speak(env, text.trim());
+      return await speak(env, text.trim(), voice);
     }
     if (parts[0] === 'sources' && !parts[1] && req.method === 'GET') {
       const idx = (await env.FILES.get('library/index.json', 'json')) || { books: [] };
@@ -1213,25 +1277,40 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
       return json(e.greeting);
     }
     if (action === 'say' && req.method === 'POST') { // a typed turn in a conversation
-      const { text = '', source, part, greeting, audio = [], mode, quick, about } = await req.json().catch(() => ({}));
+      const { text = '', source, part, greeting, audio = [], mode, quick, about, saveOnly } = await req.json().catch(() => ({}));
       if (!text.trim()) return json({ error: 'Say something first.' }, 400);
       const e = await loadEntry(env, L, id, { kind: 'talk', source, part, about });
       if (greeting && !e.turns.some(t => t.text === greeting)) e.turns.push({ role: 'claude', text: String(greeting).slice(0, 2000) });
       e.turns.push({ role: 'me', text: text.trim().slice(0, 20000), audio: (Array.isArray(audio) ? audio : []).filter(f => /^[a-z0-9]+\.[a-z0-9]+$/.test(f)).slice(0, 60), at: Date.now() });
+      if (!e.title) e.title = e.source ? e.source.title : 'Conversation';
+      if (saveOnly) { await saveEntry(env, L, e); return json({ entry: e }); }
       if (url.searchParams.get('stream')) {
-        // Newline-delimited JSON: {s: sentence} as each sentence is written, then {done, entry}.
+        // Save the user's words even if playback is interrupted or the phone disconnects.
+        // Prepare context in parallel with the existing transcript write.
+        // Newline-delimited JSON: saved/stage events, {s: clause}, then {done, entry}.
         const { readable, writable } = new TransformStream();
         const w = writable.getWriter(), enc = new TextEncoder();
-        const send = o => w.write(enc.encode(JSON.stringify(o) + '\n'));
-        (async () => {
+        let disconnected = false;
+        const send = async o => {
+          if (disconnected) return;
+          try { await w.write(enc.encode(JSON.stringify(o) + '\n')); } catch { disconnected = true; }
+        };
+        const work = (async () => {
           try {
-            let pend = '', sent = false;
-            const rq = await talkRequest(env, L, e, mode === 'test' ? 'test' : 'talk');
-            if (quick) rq.model = FAST_MODEL;
+            let pend = '', sent = false, firstToken = true;
+            const started = Date.now();
+            const preparing = talkRequest(env, L, e, mode === 'test' ? 'test' : 'talk', !!quick);
+            // Handle early rejection while saveEntry is in flight.
+            preparing.catch(() => {});
+            await saveEntry(env, L, e);
+            await send({ saved: true, id: e.id, ms: Date.now() - started });
+            const rq = await preparing;
+            await send({ stage: 'context-ready', ms: Date.now() - started });
             const all = await claudeStream(env, rq, async d => {
+              if (firstToken) { firstToken = false; await send({ stage: 'first-token', ms: Date.now() - started }); }
               pend += d;
-              const m = pend.match(/^([\s\S]*?[.!?]["”’)]*)\s+(?=\S)/);
-              if (m && m[1].length >= 25) { await send({ s: plain(m[1]) }); pend = pend.slice(m[0].length); sent = true; }
+              const m = pend.match(/^([\s\S]*?[.!?]["”’)]*)\s+/);
+              if (m && m[1].trim().length >= 3) { await send({ s: plain(m[1]) }); pend = pend.slice(m[0].length); sent = true; }
               else if (!sent && pend.length > 70) { // a long opening sentence: start speaking at the first comma
                 const c = pend.slice(30).search(/[,;:—–]\s/);
                 if (c >= 0) { const cut = 30 + c + 1; await send({ s: plain(pend.slice(0, cut)) }); pend = pend.slice(cut).trimStart(); sent = true; }
@@ -1243,8 +1322,9 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
             await saveEntry(env, L, e);
             await send({ done: true, entry: e });
           } catch (x) { await send({ error: x.message }); }
-          await w.close();
+          try { await w.close(); } catch {}
         })();
+        later(work);
         return new Response(readable, { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } });
       }
       const say = await talkReply(env, L, e, 'talk');
@@ -1290,7 +1370,7 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
       const { events = [], ua = '' } = await req.json().catch(() => ({}));
       const e = await loadEntry(env, L, id);
       e.vlog = [...(e.vlog || []), { at: Date.now(), ua: String(ua).slice(0, 200), events: (Array.isArray(events) ? events : []).slice(0, 400) }].slice(-20);
-      await env.FILES.put(base + 'e/' + e.id + '.json', JSON.stringify(e));
+      await putJournal(env, base + 'e/' + e.id + '.json', JSON.stringify(e));
       return json({ ok: true });
     }
     if (action === 'meta' && req.method === 'PUT') { // move notes to a source / change kind
