@@ -340,8 +340,16 @@ async function loadEntry(env, L, id, create) {
 }
 
 const REPLY_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['reply', 'title', 'keepers'],
+  type: 'object', additionalProperties: false, required: ['reply', 'title', 'keepers', 'about'],
   properties: {
+    about: {
+      type: 'object', additionalProperties: false, required: ['source', 'chapter'],
+      description: 'If this entry is mainly notes on one book, essay or text (retelling or analysing it, chapter by chapter), which one. Leave both empty for a diary entry, even one that mentions a book in passing.',
+      properties: {
+        source: { type: 'string', description: 'The title of the text, exactly as in the list of their texts if it is there; otherwise as they say it. Empty if not notes.' },
+        chapter: { type: 'string', description: 'The chapter or essay, exactly as in the list if it is there. Empty if unclear.' },
+      },
+    },
     reply: { type: 'string', description: 'What you say back. Usually 1-3 sentences, ending with at most one question. Under 70 words.' },
     title: { type: 'string', description: 'A title of 1-4 words for the entry so far, plain and specific (no date, no quotes, no colon).' },
     keepers: {
@@ -360,6 +368,8 @@ const REPLY_SCHEMA = {
 async function journalReply(env, L, e) {
   const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
   const recent = idx.filter(x => x.id !== e.id).slice(0, 8).map(x => `${x.date.slice(0, 10)}: ${x.title || x.preview}`).join('\n');
+  const own = await ownSources(env, L), lib = ((await env.FILES.get('library/index.json', 'json')) || { books: [] }).books;
+  const texts = [...own.map(x => `- ${x.title}${x.author ? ' by ' + x.author : ''}${x.chapters?.length ? ': ' + x.chapters.map(c => c.title).join('; ') : ''}`), ...lib.map(b => `- ${b.title}${b.author ? ' by ' + b.author : ''} (audiobook)`)].join('\n');
   const known = e.keepers.filter(k => k.status !== 'suggested').map(k => `- (${k.status}) ${k.text}`).join('\n');
   const convo = e.turns.map(t => ({ role: t.role === 'claude' ? 'assistant' : 'user', content: t.text || '(silence)' }));
   // The API needs alternating turns starting with the user; merge any runs.
@@ -378,7 +388,7 @@ The journal also exists to help them remember. They believe it is better to reme
 Today is ${new Date().toISOString().slice(0, 10)}.${e.kind === 'notes' ? `
 
 These are NOT journal entries: they are notes on a text${e.source ? ` (${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}${e.source.part ? ', ' + e.source.part : ''})` : ''}. Reply in one or two sentences: point to something that seems unclear, thin or missing from their account, or ask what they made of one part. Return no keepers (they will chunk the notes into parts instead). The title should name the section of the text (1-4 words).` : ''}` },
-      { type: 'text', text: `Recent entries:\n${recent || '(none yet)'}\n\nKeepers already decided in this entry:\n${known || '(none)'}` },
+      { type: 'text', text: `Their texts (for "about"):\n${texts || '(none)'}\n\nRecent entries:\n${recent || '(none yet)'}\n\nKeepers already decided in this entry:\n${known || '(none)'}` },
     ],
     messages: msgs,
   });
@@ -386,6 +396,15 @@ These are NOT journal entries: they are notes on a text${e.source ? ` (${e.sourc
   e.turns.push({ role: 'claude', text: out.reply });
   if (out.title) e.title = out.title;
   if (e.kind === 'notes') out.keepers = [];
+  // A "journal" entry that is really notes on a book: offer to move it.
+  if ((e.kind || 'journal') === 'journal' && !e.noMove && out.about?.source) {
+    const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const t = norm(String(out.about.source).replace(/\s+by\s+.*$/i, '')), same = x => { const a = norm(x.title); return a === t || (a.length > 3 && t.startsWith(a)); };
+    // match by title, or failing that by a chapter name that only one of their texts has
+    const o = own.find(same) || own.find(x => x.chapters?.some(c => norm(c.title) === norm(out.about.chapter))), b = !o && lib.find(same);
+    const ch = o?.chapters?.find(c => norm(c.title) === norm(out.about.chapter));
+    e.suggestMove = { source: o ? o.id : b ? 'book:' + b.id : '', title: o?.title || b?.title || out.about.source, part: ch?.title || out.about.chapter || '' };
+  }
   e.keepers = e.keepers.filter(k => k.status !== 'suggested').concat((out.keepers || []).slice(0, 3).map(k => ({ id: newId(), text: k.text, cue: k.cue, status: 'suggested' })));
   return e;
 }
@@ -471,13 +490,15 @@ const PARTS_SCHEMA = {
     parts: {
       type: 'array', description: '4-8 themes, in the order of the route.',
       items: {
-        type: 'object', additionalProperties: false, required: ['continues', 'title', 'idea', 'image', 'instances', 'mine', 'cue'],
+        type: 'object', additionalProperties: false, required: ['continues', 'title', 'idea', 'image', 'instances', 'fromText', 'check', 'mine', 'cue'],
         properties: {
           continues: { type: 'integer', description: 'If this part carries on one of the existing parts (same idea, perhaps extended), that part\'s number; otherwise 0.' },
           title: { type: 'string', description: 'A short memorable name for the part (2-5 words).' },
           idea: { type: 'string', description: 'The theme in one plain sentence: the general point the source makes here.' },
           image: { type: 'string', description: 'One vivid, concrete image that stands for this theme, taken from the source where possible (a scene, an object, a person). Under 14 words.' },
-          instances: { type: 'array', items: { type: 'string' }, description: 'Every concrete instance of this theme in the notes: examples, scenes, people, numbers, phrases, arguments. One short line each (under 20 words), specific rather than general. Usually 3-8.' },
+          instances: { type: 'array', items: { type: 'string' }, description: 'Every concrete instance of this theme that THEIR NOTES mention: examples, scenes, people, numbers, phrases, arguments, with names and misheard words corrected from the text. One short line each (under 20 words). Usually 3-8. Nothing they did not mention.' },
+          fromText: { type: 'array', items: { type: 'string' }, description: 'Up to 3 important things in this stretch of the text that their notes leave out, one short line each. Empty if the notes cover it or there is no text.' },
+          check: { type: 'string', description: 'Only for a misreading that changes the meaning (two people or places run together, a view given to the wrong person, the argument turned around): one plain friendly sentence on what the text has. Ignore small details such as materials, numbers, exact objects or relationship labels; just use the right version in the instances. Usually empty.' },
           mine: { type: 'array', items: { type: 'string' }, description: 'The listener\'s own connections or reactions for this theme, close to their words. Empty if they made none.' },
           cue: { type: 'string', description: 'A short, open recall question about the core idea of this theme (what is the point, and why), without giving it away. Not a request to list examples.' },
         },
@@ -499,12 +520,12 @@ async function makeParts(env, L, e, instruction) {
       { type: 'text', text: `You help someone remember what they read. They have made spoken notes on a text (a speech transcript, so forgive transcription slips, and ignore any passage that is garbled nonsense). Chunk the material into 5-7 thematic parts that will be easy to recall weeks later.
 
 How to chunk:
-- Each part is a THEME: one general idea of the text (stated in one sentence), followed by the list of concrete INSTANCES of it. Instances are what make a theme memorable: the examples, scenes, people, numbers, phrases and arguments. Be generous and specific with instances.
+- Each part is a THEME: one general idea of the text (stated in one sentence, in terms of their own reading where they offered one), followed by the list of concrete INSTANCES of it from their notes. Instances are what make a theme memorable: the examples, scenes, people, numbers, phrases and arguments. Be generous and specific with instances.
 - Coverage matters most: every concrete instance in the notes must appear in exactly one theme. Do not drop details to keep things tidy. Something mentioned twice belongs in one place.
 - Order the parts as a route that follows the text's own movement, so the whole can be recalled as a walk (or a drive) through stops. If the text has a natural setting or journey, use it.
 - Give each part a vivid concrete image as its handle, ideally a scene or object from the text itself.
 - Keep what the source says (points) separate from the listener's own links and reactions (mine). Never put their ideas in the author's mouth.
-- Stay faithful to the notes${ctx ? ' and the source text' : ''}; do not add claims that are in neither.
+- These are THEIR notes: the themes and instances come from what they said, in the order they said it where that follows the text. ${ctx ? 'You have read the text too: use it to correct names and misheard words, to place their points accurately, to flag (in "check") anything they got wrong or ran together, and to add a few missing essentials (in "fromText", kept apart from what they said). If they name an overarching thread (for example a tension they keep returning to), let the route and the theme ideas carry it.' : 'Do not add claims that are not in the notes.'}
 - The cue should prompt recall of the whole part without giving away the answer.` },
       ...(ctx ? [{ type: 'text', text: ctx, cache_control: { type: 'ephemeral' } }] : []),
     ],
@@ -518,7 +539,7 @@ How to chunk:
     const id = prev && !used.has(prev.id) ? prev.id : newId(); // same id = same card = schedule kept
     used.add(id);
     // "points" = the instances (older parts used points for everything)
-    return { id, title: p.title, idea: p.idea || '', image: p.image, points: p.instances || [], mine: p.mine || [], cue: p.cue };
+    return { id, title: p.title, idea: p.idea || '', image: p.image, points: p.instances || [], fromText: p.fromText || [], check: p.check || '', mine: p.mine || [], cue: p.cue };
   });
   e.partsKept = true; // automatic: parts go straight into recall
   e.partsAt = e.turns.filter(t => t.role === 'me').length;
@@ -837,10 +858,12 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
       return json({ ok: true });
     }
     if (action === 'meta' && req.method === 'PUT') { // move notes to a source / change kind
-      const { kind, source, title, part } = await req.json().catch(() => ({}));
+      const { kind, source, title, part, noMove, dropKeepers } = await req.json().catch(() => ({}));
       const e = await loadEntry(env, L, id);
       if (['journal', 'notes', 'talk'].includes(kind)) e.kind = kind;
       if (typeof title === 'string' && title.trim()) e.title = title.trim().slice(0, 80);
+      if (noMove) { e.noMove = true; delete e.suggestMove; }
+      if (e.kind === 'notes') { delete e.suggestMove; if (dropKeepers) e.keepers = e.keepers.map(k => ({ ...k, status: 'dropped' })); }
       if (source !== undefined) e.source = source ? await resolveSource(env, L, source) : null;
       if (e.source && typeof part === 'string') e.source.part = part.trim().slice(0, 200);
       await saveEntry(env, L, e); await syncCards(env, L, e);
@@ -855,7 +878,7 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
     if (action === 'parts' && req.method === 'PUT') {
       const { parts: ps, kept } = await req.json().catch(() => ({}));
       const e = await loadEntry(env, L, id);
-      if (Array.isArray(ps)) e.parts = ps.slice(0, 12).map(p => ({ id: /^[a-z0-9]+$/.test(p.id || '') ? p.id : newId(), title: String(p.title || '').slice(0, 200), idea: String(p.idea || '').slice(0, 600), image: String(p.image || '').slice(0, 300),
+      if (Array.isArray(ps)) e.parts = ps.slice(0, 12).map(p => ({ id: /^[a-z0-9]+$/.test(p.id || '') ? p.id : newId(), title: String(p.title || '').slice(0, 200), idea: String(p.idea || '').slice(0, 600), fromText: (p.fromText || []).map(String).slice(0, 5), check: String(p.check || '').slice(0, 400), image: String(p.image || '').slice(0, 300),
         points: (p.points || []).map(String).slice(0, 14), mine: (p.mine || []).map(String).slice(0, 6), cue: String(p.cue || '').slice(0, 500) })).filter(p => p.title);
       if (typeof kept === 'boolean') e.partsKept = kept;
       await saveEntry(env, L, e); await syncCards(env, L, e);

@@ -138,6 +138,8 @@ svg:not([fill]) { fill: currentColor; }
 .part { background: var(--surface); border-radius: 12px; padding: 12px 14px; margin: 8px 0; display: grid; grid-template-columns: 26px 1fr; gap: 0 8px; }
 .part .n { font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; padding-top: 2px; }
 .part .pt { font-weight: 650; font-size: 15px; }
+.part .ftxt { color: var(--soft); font-size: 14px; margin-top: 8px; } .part .ftxt b, .part .pcheck b { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint, var(--soft)); }
+.part .ftxt ul { margin: 2px 0 0; } .part .pcheck { font-size: 14px; margin-top: 8px; color: var(--soft); }
 .part .idea { font: 16px/1.45 var(--serif); margin-top: 3px; }
 .part .img { font: italic 14px/1.45 var(--serif); color: var(--soft); margin-top: 4px; }
 .part ul { margin: 6px 0 0; padding-left: 16px; font-size: 14px; line-height: 1.5; }
@@ -221,6 +223,7 @@ svg:not([fill]) { fill: currentColor; }
     <div class="thread" id="thread"></div>
     <div id="status"></div>
     <div class="notesec" id="partsBox" hidden></div>
+    <div class="notesec" id="moveBox" hidden></div>
     <div class="notesec" id="keepers" hidden></div>
     <div class="foot" style="text-align:center"><button id="del">Delete this entry</button></div>
   </div>
@@ -528,6 +531,22 @@ async function loadTalk(fresh) {
   if (entry !== e) return;
   greeting = g.text; talk = t; renderEntry();
 }
+// A journal entry that turns out to be notes on a book: offer to move it there.
+function renderMove() {
+  const box = $('moveBox'), e = entry, m = e?.suggestMove;
+  box.hidden = !(e && (e.kind || 'journal') === 'journal' && m && m.source && !busy);
+  if (box.hidden) return;
+  box.innerHTML = `<div class="keeper"><div class="k">This sounds like notes on <b>${esc(m.title)}${m.part ? ' — ' + esc(m.part) : ''}</b> rather than a journal entry. Move it to your notes? It will be chunked into themes for recall.</div>
+    <div class="kacts"><button class="keep" id="mvYes">Move to notes</button><button id="mvNo">Keep in journal</button></div></div>`;
+  $('mvYes').onclick = async () => {
+    busy = 'Moving to your notes…'; renderEntry();
+    try { entry = await put('/e/' + e.id + '/meta', { kind: 'notes', source: m.source, part: m.part, title: m.part || m.title, dropKeepers: true }); }
+    catch (x) { lastErr = { message: x.message }; }
+    busy = ''; etab = 'notes'; renderEntry(); api('').then(i => { index = i; });
+    if (!lastErr) autoChunk();
+  };
+  $('mvNo').onclick = async () => { try { entry = await put('/e/' + e.id + '/meta', { noMove: true }); } catch {} renderEntry(); };
+}
 function renderTalk() {
   const box = $('talkBox');
   let html = greeting ? `<div class="msg-ai">${esc(greeting)}</div>` : '<div class="typing">Getting your notes…</div>';
@@ -612,6 +631,7 @@ function renderEntry() {
   });
   renderParts();
   renderKeepers();
+  renderMove();
   // Notes have three pages: Talk (welcome + conversation), Parts, My notes.
   const paged = notes && !!e && e.turns.some(t => t.role === 'me' && t.text);
   $('etabs').hidden = !paged;
@@ -642,7 +662,7 @@ function renderParts() {
   box.innerHTML = `<h3><span>${e.partsKept ? 'Parts · in your recall' : 'Parts · not being tested'}</span><button id="rechunk">Redo</button></h3>${e.route ? `<p class="route">${esc(e.route)}</p>` : ''}
     <div class="parts ${e.partsKept ? 'kept' : ''}">${ps.map((p, n) => `<div class="part"><span class="n">${n + 1}</span><div><div class="pt">${esc(p.title)}</div>${p.idea ? `<div class="idea">${esc(p.idea)}</div>` : ''}<div class="img">${esc(p.image)}</div>
     <ul>${p.points.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${p.mine.length ? `<div class="mine"><b>You</b>${esc(p.mine.join(' '))}</div>` : ''}<div class="cue"><b>Recall:</b> ${esc(p.cue)}</div>
-    <button class="drop" data-pdrop="${p.id}">Remove this part</button></div></div>`).join('')}</div>
+    ${(p.fromText || []).length ? `<div class="ftxt"><b>From the essay</b><ul>${p.fromText.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}${p.check ? `<div class="pcheck"><b>Worth checking:</b> ${esc(p.check)}</div>` : ''}<button class="drop" data-pdrop="${p.id}">Remove this part</button></div></div>`).join('')}</div>
     <div class="kacts">${e.partsKept ? '<button id="unkeep">Stop testing me on these</button>' : '<button class="keep" id="keepParts">Test me on these</button>'}</div>`;
   $('rechunk').onclick = () => {
     const how = prompt('Anything to change? (e.g. “fewer parts”, “keep the online point separate”) — or leave empty');
