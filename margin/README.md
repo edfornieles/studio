@@ -91,6 +91,8 @@ python generator/run-book.py book.json ... --figures figures.json        # adds 
 Pages with sizeable pictures or very little text are rendered and described by Claude: a one-line cue that the narrator reads in place ("There's an image here: … Tap Describe if you'd like to hear more about it.") and a fuller description, generated as its own clip. In the player, **Describe this image** appears for 90 s after each cue, plays the description, then returns to the same point. Sections generated before figures existed are regenerated automatically on the next `--figures` run.
 
 ## Adding links and PDFs from the phone
+**Find it and add it** uses Claude's existing web search to identify books, papers and ambiguous titles, with Library Genesis included as a bibliographic discovery catalogue and Open Library/Crossref as fallbacks. Search-result metadata is not a license to use a file: only verified authorized full texts are queued. If Jabber identifies a title but cannot find such a copy, it offers to add the book without audio, with its title and author filled in. You can supply a text or PDF you have permission to use. No new service key or direct download integration is required; catalogue results depend on web indexing and availability.
+
 The **+** button in the Library takes a link (an article, or a link to a PDF) or an uploaded PDF (up to 24 MB). Items go into a private inbox (`/library/_inbox`, handled by the Worker) and show under **Being prepared**. A narrator machine turns them into books:
 ```sh
 python generator/process-inbox.py --pdfjs-dir <folder with node_modules/pdfjs-dist>      # keeps watching
