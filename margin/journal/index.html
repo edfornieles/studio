@@ -104,6 +104,7 @@ svg:not([fill]) { fill: currentColor; }
 .modes button { font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: 16px; color: var(--soft); background: var(--raised); }
 .modes button.on { background: var(--ink); color: var(--bg); }
 .welcome { margin-top: 18px; }
+.msg-me .score { display: block; margin-top: 6px; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; opacity: .65; }
 .welcome .kacts { justify-content: flex-start; margin: 4px 0 6px; }
 .thread { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
 .msg-ai, .msg-me { max-width: 88%; padding: 10px 13px; border-radius: 14px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
@@ -554,7 +555,7 @@ function renderTalk() {
   if (greeting) html += `<div class="kacts"><button class="keep" id="tAloud">Talk out loud</button><button id="tTest">Test me on this</button>${parts.length ? '<button id="tParts">See the parts</button>' : ''}</div>`;
   if (talk?.turns?.length) {
     html += `<div class="label" style="margin:22px 0 4px">Conversation · ${day(talk.updated ? new Date(talk.updated).toISOString() : talk.date)}</div>`;
-    html += talk.turns.filter((t, i) => !(i === 0 && t.role === 'claude')).map(t => t.role === 'claude' ? `<div class="msg-ai">${esc(t.text)}</div>` : `<div class="msg-me">${esc(t.text)}</div>`).join('');
+    html += talk.turns.filter((t, i) => !(i === 0 && t.role === 'claude')).map(t => t.role === 'claude' ? `<div class="msg-ai">${esc(t.text)}</div>` : `<div class="msg-me">${esc(t.text)}${t.score !== undefined ? `<small class="score">Catch-up · ${['not yet', 'a fragment', 'nearly', 'got it'][t.score] || ''}</small>` : ''}</div>`).join('');
   }
   if (talkBusy) html += `<div class="typing">${esc(talkBusy)}</div>`;
   box.innerHTML = html;
@@ -907,13 +908,13 @@ function renderVoice() {
   $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.entryId = 'new'; V.queue = []; renderVoice(); }, { allowNone: true });
   orb.className = 'orb ' + V.state;
   orb.innerHTML = V.state === 'speaking' ? I.wave : I.mic;
-  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap to go again' : 'Tap to start', opening: 'Opening the mic…', listening: 'Listening… tap when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
+  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap for the next essay' : 'Tap to start', opening: 'Opening the mic…', listening: 'Listening… tap when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
   $('vprog').textContent = V.mode === 'test' && V.queue.length ? `${Math.min(V.i + 1, V.queue.length)} of ${V.queue.length}` : '';
   $('vlast').innerHTML = (V.heard ? `<div class="me">“${esc(V.heard)}”</div>` : '') + (V.said ? `<div class="ai">${esc(V.said)}</div>` : '');
 }
 orb.onclick = () => {
   unlockAudio();
-  if (V.state === 'idle') return V.mode === 'test' ? startTest() : listen();
+  if (V.state === 'idle') return V.mode === 'test' ? (V.queue.length && V.i >= V.queue.length ? nextEssay() : startTest()) : listen();
   if (V.state === 'listening') return stopListening(false);
   if (V.state === 'speaking') { vlog('interrupt'); stopSpeaking(); afterSpeech(); }
 };
@@ -1028,14 +1029,29 @@ async function onHeard(l) {
   if (!text) { V.state = 'idle'; $('vstate').textContent = 'I didn’t hear anything · tap to try again'; orb.className = 'orb'; return; }
   V.heard = text;
   try {
+    if (V.mode === 'test' && V.after === 'ask-next') { // answering "next essay, or talk about this one?"
+      V.after = null;
+      if (/\b(next|move on|go on|carry on|chapter|essay|yes|yeah|sure|ok(ay)?)\b/i.test(text) && !/\b(talk|discuss)\b/i.test(text)) return nextEssay();
+      if (/\b(talk|discuss|chat|about (it|this))\b/i.test(text)) return switchToTalk('Go on then.');
+      V.state = 'idle'; renderVoice(); return say('Okay. Good work today.');
+    }
+    if (V.mode === 'test' && V.follow) { // their reply to a follow-up question: one turn of discussion, then on
+      const id = V.follow; V.follow = null;
+      const res = await post(`/review/${id}?follow=1`, { text, audio });
+      if (res.entry?.id) V.entryId = res.entry.id;
+      return continueTest(res.say);
+    }
     if (V.mode === 'test') {
       const card = V.queue[V.i];
-      const res = await post(`/review/${card.id}`, { text });
+      const res = await post(`/review/${card.id}`, { text, audio });
+      if (res.entry?.id) V.entryId = res.entry.id; // the essay's conversation, where this catch-up is kept
+      if (res.intent === 'next_chapter') return nextEssay(res.say);
+      if (res.intent === 'talk') return switchToTalk(res.say);
+      if (res.intent === 'stop') { V.i = V.queue.length; V.after = null; V.said = res.say + (V.scores.length ? ' ' + summaryLine() : ''); renderVoice(); return say(V.said); }
+      if (res.intent === 'other') { V.said = `${res.say} ${card.cue}`; renderVoice(); return say(V.said); } // not an answer: ask again, no score
       V.scores.push(res.score); V.i++;
-      const next = V.queue[V.i];
-      V.said = res.say + (next ? ` Next. ${next.cue}` : ` That’s all ${V.queue.length}. ${summaryLine()}`);
-      renderVoice();
-      return say(V.said);
+      if (res.ask) { V.follow = card.id; V.said = `${res.say} ${res.ask}`; renderVoice(); return say(V.said); } // a turn of conversation first
+      return continueTest(res.say);
     }
     const body = { text, audio, mode: 'talk', quick: vdepth() === 'quick' };
     if (V.entryId === 'new') Object.assign(body, { source: V.source || undefined, part: V.part || undefined, greeting: V.greeting || undefined });
@@ -1154,21 +1170,73 @@ function stopSpeaking() { V.sayToken = null; voiceOut.onended = null; voiceOut.p
 function afterSpeech() {
   if (!$('voice').classList.contains('open')) return;
   vlog('voice-end'); flushLog();
-  if (V.mode === 'test' && V.i >= V.queue.length) { V.state = 'idle'; renderVoice(); renderHomeQuiet(); return; }
+  if (V.mode === 'test' && V.i >= V.queue.length && V.after !== 'ask-next' && !V.follow) { V.state = 'idle'; renderVoice(); renderHomeQuiet(); return; }
   listen();
 }
 const renderHomeQuiet = () => api('/cards').then(c => { cards = c; }).catch(() => {});
 
-async function startTest() {
+// After feedback (and any follow-up): the next question, or the end and an offer of the next essay.
+async function continueTest(lead) {
+  const next = V.queue[V.i];
+  if (!next) V.nextUp = await nextChapter();
+  V.said = lead + (next ? ` Next. ${next.cue}` : ` That’s all ${V.queue.length}. ${summaryLine()}${V.nextUp ? ` Shall we go on to ${V.nextUp.title}, or talk about this one?` : ''}`);
+  if (!next && V.nextUp) V.after = 'ask-next';
+  renderVoice();
+  return say(V.said);
+}
+// The essay these test questions are on, and the one after it in the book.
+function testEssay() {
+  const row = index.find(x => x.id === V.entryOnly);
+  return row?.source ? { source: row.source.id, title: row.source.title, part: row.source.part || '' } : null;
+}
+async function nextChapter() {
+  const cur = testEssay(); if (!cur?.part) return null;
+  if (!sources) await loadSources().catch(() => {});
+  const chs = (sources?.own || []).find(x => x.id === cur.source)?.chapters || [];
+  const i = chs.findIndex(c => c.title.toLowerCase() === cur.part.toLowerCase());
+  const nx = i >= 0 ? chs[i + 1] : null;
+  if (!nx) return null;
+  const notes = index.find(x => x.kind === 'notes' && x.source?.id === cur.source && (x.source?.part || '').toLowerCase() === nx.title.toLowerCase());
+  return { source: cur.source, bookTitle: cur.title, title: nx.title, notes: notes?.id || null };
+}
+async function nextEssay(lead = '') {
+  V.after = null;
+  const nx = V.nextUp || await nextChapter(); V.nextUp = null;
+  if (!nx) { V.state = 'idle'; renderVoice(); return say(`${lead} That was the last one I have.`.trim()); }
+  if (nx.notes && cards.some(c => c.entry === nx.notes)) { // test the next essay
+    V.entryOnly = nx.notes; V.part = nx.title; V.sourceTitle = `${nx.bookTitle} — ${nx.title}`; V.entryId = 'new';
+    return startTest(`${lead} On to ${nx.title}.`.trim());
+  }
+  // no notes on it yet: talk it through instead, and that conversation is kept with the essay
+  V.source = nx.source; V.part = nx.title; V.sourceTitle = `${nx.bookTitle} — ${nx.title}`;
+  return switchToTalk(`${lead} You haven't made notes on ${nx.title} yet. Tell me what you remember of it, and I'll fill in from the essay.`.trim());
+}
+// From testing to talking about the same essay, continuing its conversation.
+async function switchToTalk(line) {
+  const ess = V.source && V.part ? { source: V.source, part: V.part } : testEssay();
+  V.mode = 'talk'; V.after = null; V.follow = null; V.queue = []; V.i = 0;
+  if (ess) { V.source = ess.source; V.part = ess.part; }
+  index = await api('').catch(() => index);
+  const row = index.find(x => x.kind === 'talk' && x.source?.id === V.source && (x.source?.part || '') === (V.part || ''));
+  V.entryId = row?.id || 'new';
+  V.greeting = line;
+  V.said = line; renderVoice();
+  return say(line);
+}
+async function startTest(lead) {
   cards = await api('/cards').catch(() => cards);
+  index = await api('').catch(() => index);
   let pool = cards.filter(c => V.entryOnly ? c.entry === V.entryOnly : (!V.sourceTitle || c.source === V.sourceTitle));
   let due = pool.filter(c => c.due <= Date.now()).sort((a, b) => a.due - b.due);
   let intro;
   if (!pool.length) { V.said = V.entryOnly ? 'There’s nothing to test on these notes yet. Open Parts and tap “Keep these parts” first.' : 'There’s nothing to test yet. Keep some points or parts first.'; renderVoice(); return; }
-  if (due.length) intro = due.length === 1 ? 'One to recall today.' : `${Math.min(due.length, 6)} to recall today.`;
+  if (V.entryOnly) due.sort((a, b) => (a.n || 0) - (b.n || 0)); // one essay: go through it in order
+  if (due.length) intro = due.length === 1 ? 'One to recall today.' : `${Math.min(due.length, V.entryOnly ? 8 : 6)} to recall today.`;
+  else if (V.entryOnly) { due = pool.slice().sort((a, b) => (a.n || 0) - (b.n || 0)).filter(c => c.kind !== 'route'); intro = 'Nothing here is due yet, but let’s go through it.'; }
   else { due = pool.slice().sort((a, b) => (a.last || 0) - (b.last || 0)).slice(0, 3); intro = 'Nothing is due yet, so here are a few to practise anyway.'; }
-  V.queue = due.slice(0, 6); V.i = 0; V.scores = []; V.heard = '';
-  V.said = `${intro} Take your time. ${V.queue[0].cue}`;
+  V.queue = due.slice(0, V.entryOnly ? 8 : 6); V.i = 0; V.scores = []; V.heard = '';
+  V.after = null; V.nextUp = null; V.follow = null;
+  V.said = `${lead ? lead + ' ' : ''}${intro} Take your time. ${V.queue[0].cue}`;
   renderVoice();
   await say(V.said);
 }

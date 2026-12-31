@@ -613,13 +613,36 @@ Keep clear what you think versus what the source says, but don't police their me
 
 const INTERVALS = [1, 3, 7, 16, 35, 90, 180]; // days
 const GRADE_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['score', 'say'],
+  type: 'object', additionalProperties: false, required: ['intent', 'score', 'say', 'ask'],
   properties: {
+    intent: { type: 'string', enum: ['answer', 'other', 'next_chapter', 'stop', 'talk'], description: 'answer = an attempt to answer the question, however partial or wandering. other = not an attempt: asking to start, asking what the question means, asking to repeat, small talk. next_chapter = they want to move on to the next chapter or essay. stop = they want to finish. talk = they want to discuss rather than be tested.' },
     score: { type: 'integer', description: '0 = nothing yet, 1 = a fragment, 2 = close to the core idea, 3 = has the core idea (details not needed).' },
-    say: { type: 'string', description: 'Spoken feedback, under 30 words: what they have; if they missed the core idea, the core idea in one sentence. No lists, no checklist of missing details, no praise inflation.' },
+    say: { type: 'string', description: 'For an answer: spoken feedback, under 30 words: what they have; if they missed the core idea, the core idea in one sentence. No lists, no praise inflation. For "other": a short helpful reply (if they asked what the question means, rephrase it more plainly; if they asked to start, say "Here it is"); the question is then asked again. For next_chapter, stop or talk: a brief acknowledgement. Score is ignored unless intent is answer.' },
+    ask: { type: 'string', description: 'Only for an answer that offers their own interpretation, link or question worth pursuing: one short, genuinely curious follow-up question to them (they get one turn to reply before the next question). Otherwise empty. Use it on roughly half of good answers, not every one.' },
   },
 };
-async function reviewCard(env, L, cardId, answer) {
+async function followUp(env, L, cardId, answer, audio = []) {
+  const cards = (await env.FILES.get(`library/_journal/${L}/cards.json`, 'json')) || [];
+  const c = cards.find(x => x.id === cardId);
+  if (!c) throw err('No such card.', 404);
+  const notes = c.entry ? await env.FILES.get(`library/_journal/${L}/e/${c.entry}.json`, 'json') : null;
+  const ctx = notes?.source ? await sourceContext(env, L, notes.source, 60000) : '';
+  const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
+  const tid = notes?.source && idx.find(x => x.kind === 'talk' && x.source?.id === notes.source.id && (x.source?.part || '') === (notes.source.part || ''))?.id;
+  const conv = tid ? await env.FILES.get(`library/_journal/${L}/e/${tid}.json`, 'json') : null;
+  const recent = (conv?.turns || []).slice(-4).map(t => (t.role === 'claude' ? 'You: ' : 'Them: ') + t.text).join('\n');
+  const data = await claude(env, { model: FAST_MODEL, max_tokens: 800, output_config: { effort: 'low' },
+    system: [{ type: 'text', text: 'You are a fellow reader of the book, in the middle of a spoken recall session. They have just answered your follow-up. Reply in 40-80 words of flowing speech: engage with what they said as one thoughtful reader to another, using the text where it helps (paraphrase or briefly quote). Do not ask another question; the session moves on to the next question after this. No lists, no markdown.' }, ...(ctx ? [{ type: 'text', text: ctx, cache_control: { type: 'ephemeral' } }] : [])],
+    messages: [{ role: 'user', content: `The theme: ${c.text}\n\nThe exchange so far:\n${recent}\n\nWhat they just said:\n${answer}` }] });
+  const say = textOf(data).trim();
+  if (conv) {
+    conv.turns.push({ role: 'me', text: answer, audio: (audio || []).filter(f => /^[a-z0-9-]+\.[a-z0-9]+$/.test(f)).slice(0, 60), at: Date.now(), test: true, card: c.id, intent: 'discuss' });
+    conv.turns.push({ role: 'claude', text: say, test: true });
+    await saveEntry(env, L, conv);
+  }
+  return { say, entry: conv && { id: conv.id } };
+}
+async function reviewCard(env, L, cardId, answer, audio = []) {
   const key = `library/_journal/${L}/cards.json`;
   const cards = (await env.FILES.get(key, 'json')) || [];
   const c = cards.find(x => x.id === cardId);
@@ -628,15 +651,38 @@ async function reviewCard(env, L, cardId, answer) {
   const data = await claude(env, { model: FAST_MODEL,
     max_tokens: 1200,
     output_config: { effort: 'low', ...jsonOut(GRADE_SCHEMA) },
-    system: 'You are a friendly conversation partner in a memory practice app, not an examiner. The aim is to keep the core idea alive, not to recall everything perfectly. Compare what the person said (a speech transcript, forgive slips) with what they were trying to remember, judging meaning, never wording. Scoring: 3 = they have the core idea in their own words (examples are a bonus, not required); 2 = they are close to the core idea or have it partly; 1 = only a fragment or a single example; 0 = nothing yet. Feedback is read aloud: say what they have, and if they missed the core, give it back to them in one plain sentence. At most mention one vivid example as a hook, framed as a reminder, not a deduction. Never list what they forgot.',
+    system: 'You are a fellow reader of the book in a memory practice app, not an examiner. The aim is to keep the core idea alive, not to recall everything perfectly. Compare what the person said (a speech transcript, forgive slips) with what they were trying to remember, judging meaning, never wording. Scoring: 3 = they have the core idea in their own words (examples are a bonus); 2 = close to it or partly; 1 = only a fragment or a single example; 0 = nothing yet. Your spoken reply (say), 40-90 words, flowing speech: first say plainly whether they have it; then respond intelligently to their own commentary (their links, readings, analogies): extend it, connect it to something else in the text, or push back where the text complicates it, as one thoughtful reader to another. If they missed something important, give one vivid hook from the text that brings it back (for example a striking image or a telling detail), framed as a reminder, never as a deduction. Never list what they forgot.',
     messages: [{ role: 'user', content: `${c.source ? 'Source: ' + c.source + '\n' : ''}Question: ${c.cue}\n\nWhat they wanted to remember:\n${truth}\n\nWhat they said:\n${answer || '(nothing)'}` }],
   });
   const g = JSON.parse(textOf(data));
+  const intent = answer.trim() ? (g.intent || 'answer') : 'other';
+  const log = await recordCatchUp(env, L, c, answer, audio, g.say, intent, intent === 'answer' ? g.ask : '');
+  if (intent !== 'answer') return { intent, say: g.say, card: c, entry: log && { id: log.id } }; // not an answer: no score, schedule unchanged
   const score = Math.max(0, Math.min(3, g.score | 0));
   const step = score === 0 ? 0 : score === 1 ? Math.max(0, (c.step || 0) - 1) : Math.min(INTERVALS.length - 1, (c.step || 0) + (score === 3 ? 2 : 1));
   Object.assign(c, { step, reps: (c.reps || 0) + 1, last: Date.now(), due: Date.now() + INTERVALS[step] * 86400000 - 3600000, history: [...(c.history || []), { at: Date.now(), score, said: String(answer || '').slice(0, 2000) }].slice(-20) });
   await env.FILES.put(key, JSON.stringify(cards));
-  return { score, say: g.say, card: c };
+  if (log) { const t = log.turns.findLast(t => t.role === 'me'); if (t) t.score = score; await env.FILES.put(`library/_journal/${L}/e/${log.id}.json`, JSON.stringify(log)); }
+  return { intent, score, say: g.say, ask: g.ask || '', card: c, entry: log && { id: log.id } };
+}
+// Every catch-up is kept: the question, what they said (with the recording) and the feedback go into
+// that essay's conversation, so progress can be read back later.
+async function recordCatchUp(env, L, c, answer, audio, say, intent, ask = '') {
+  try {
+    const notes = c.entry ? await env.FILES.get(`library/_journal/${L}/e/${c.entry}.json`, 'json') : null;
+    if (!notes?.source) return null;
+    const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
+    const part = notes.source.part || '';
+    const tid = idx.find(x => x.kind === 'talk' && x.source?.id === notes.source.id && (x.source?.part || '') === part)?.id;
+    const e = tid ? await loadEntry(env, L, tid) : await loadEntry(env, L, 'new', { kind: 'talk', source: notes.source.id, part });
+    const last = e.turns.at(-1);
+    if (!(last?.role === 'claude' && last.text.endsWith(c.cue))) e.turns.push({ role: 'claude', text: c.cue, test: true, card: c.id });
+    e.turns.push({ role: 'me', text: answer, audio: (audio || []).filter(f => /^[a-z0-9-]+\.[a-z0-9]+$/.test(f)).slice(0, 60), at: Date.now(), test: true, card: c.id, intent });
+    if (say) e.turns.push({ role: 'claude', text: say + (ask ? ' ' + ask : ''), test: true });
+    if (!e.title) e.title = notes.source.title;
+    await saveEntry(env, L, e);
+    return e;
+  } catch { return null; }
 }
 
 // Speech for replies. Jabber's narrator voice ("alba", Kyutai Pocket TTS) is
@@ -718,10 +764,11 @@ async function journal(req, env, path, L, url) {
       return new Response((await env.FILES.get(base + 'src/' + parts[1] + '.txt')) || '', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
     }
     if (parts[0] === 'review' && parts[1] && req.method === 'POST') {
-      let answer = '';
-      if ((req.headers.get('content-type') || '').startsWith('application/json')) answer = String((await req.json().catch(() => ({}))).text || '');
+      let answer = '', audio = [];
+      if ((req.headers.get('content-type') || '').startsWith('application/json')) { const b = await req.json().catch(() => ({})); answer = String(b.text || ''); audio = Array.isArray(b.audio) ? b.audio : []; }
       else { const { buf } = await audioIn(req); answer = buf.byteLength > 2000 ? await transcribe(env, buf) : ''; }
-      return json({ heard: answer, ...(await reviewCard(env, L, parts[1], answer)) });
+      if (url.searchParams.get('follow')) return json({ heard: answer, ...(await followUp(env, L, parts[1], answer, audio)) });
+      return json({ heard: answer, ...(await reviewCard(env, L, parts[1], answer, audio)) });
     }
     if (parts[0] !== 'e') return json({ error: 'unknown' }, 404);
     const [, id, action] = parts;
