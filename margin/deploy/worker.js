@@ -1,6 +1,6 @@
 // Serves the Margin/Jabber static files from Workers KV (binding: FILES).
 // Supports HTTP Range requests, which iOS Safari needs for <audio>.
-const TYPES = {
+const TYPES = { gs: 'text/plain; charset=utf-8',
   html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8',
   json: 'application/json; charset=utf-8', webmanifest: 'application/manifest+json', mp3: 'audio/mpeg',
   png: 'image/png', jpg: 'image/jpeg', pdf: 'application/pdf', md: 'text/markdown; charset=utf-8', svg: 'image/svg+xml',
