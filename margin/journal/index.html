@@ -306,6 +306,13 @@ addEventListener('message', ev => {
   const d = ev.data;
   if (d.type === 'nowplaying') { nowPlaying = d.state; renderNP(); }
   if (d.type === 'note') startNotes({ source: d.source, part: d.part });
+  if (d.type === 'talk') { // "Talk about it" in the player: straight into a spoken conversation about its ideas
+    const what = d.author ? `${d.author}’s piece` : `“${d.title}”`;
+    const g = d.part ? `What’s stayed with you from ${d.part} of “${d.title}”?` : `What’s stayed with you from ${what}?`;
+    const ready = V.unlocked; // sound can only start by itself once you've tapped in here before
+    openVoice('talk', d.source, d.title + (d.part ? ' — ' + d.part : ''), { part: d.part, greeting: g }); V.said = g;
+    if (ready) say(g); else { V.pendingSay = g; renderVoice(); }
+  }
   if (d.type === 'shown') { if (!$('entry').classList.contains('open') && !$('voice').classList.contains('open')) renderHome(); }
 });
 function renderNP() {
@@ -423,9 +430,9 @@ async function renderHome() {
 
 // The journal's memory: the Sunday letter, open threads, experiments, and a way to talk it all over.
 async function renderLife() {
-  const box = $('lifeBox'); if (!box) return;
-  const [life, lt] = await Promise.all([api('/life').catch(() => null), api('/letter').catch(() => null)]);
   if (!$('lifeBox')) return;
+  const [life, lt] = await Promise.all([api('/life').catch(() => null), api('/letter').catch(() => null)]);
+  const box = $('lifeBox'); if (!box) return; // the page may have been redrawn while this loaded
   const open = (life?.threads || []).filter(t => t.status !== 'resolved');
   const exps = (life?.experiments || []).filter(x => x.status === 'active');
   const letter = lt?.latest;
@@ -933,7 +940,7 @@ const V = { mode: 'talk', source: null, sourceTitle: '', state: 'idle', entryId:
 const orb = $('orb'), voiceOut = $('voiceOut');
 
 function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
-  Object.assign(V, { mode, source, sourceTitle, about: opts.about || null, diaryEntry: !!opts.diaryEntry, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
+  Object.assign(V, { mode, source, sourceTitle, pendingSay: '', about: opts.about || null, diaryEntry: !!opts.diaryEntry, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
   $('voice').classList.add('open'); document.body.style.overflow = 'hidden';
   renderVoice();
   // Opened by a tap on "Talk out loud" or "Test me": start straight away, no second tap.
@@ -980,6 +987,7 @@ function renderVoice() {
 }
 orb.onclick = () => {
   unlockAudio();
+  if (V.state === 'idle' && V.pendingSay) { const g = V.pendingSay; V.pendingSay = ''; return say(g); }
   if (V.state === 'idle') return V.mode === 'test' ? (V.queue.length && V.i >= V.queue.length ? nextEssay() : startTest()) : listen();
   if (V.state === 'listening') return stopListening(false);
   if (V.state === 'speaking') { vlog('interrupt'); stopSpeaking(); afterSpeech(); }

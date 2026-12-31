@@ -711,12 +711,21 @@ async function sourceContext(env, L, source, limit = 150000) {
   if (!source) return '';
   if (source.book) {
     const man = await env.FILES.get(`library/${source.book}/manifest.json`, 'json');
+    const secs = man?.sections || [];
+    // The narrated text itself: the whole thing when it fits (an essay), otherwise the part they mean.
+    const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const texts = secs.length <= 12 ? await Promise.all(secs.map(sec => env.FILES.get(`library/${source.book}/text/${sec.id}.txt`).catch(() => null))) : [];
+    if (texts.length && texts.every(Boolean) && texts.reduce((n, t) => n + t.length, 0) <= limit)
+      return `The full text${secs.length > 1 ? ' (in parts)' : ''}:\n<source>\n${secs.map((sec, i) => (secs.length > 1 ? `## ${sec.title}\n` : '') + texts[i]).join('\n\n')}\n</source>`;
+    const sec = source.part && secs.find(x => norm(x.title) === norm(source.part));
+    const one = sec && await env.FILES.get(`library/${source.book}/text/${sec.id}.txt`).catch(() => null);
     const lines = [];
     for (const sec of (man?.sections || []).slice(0, 120)) {
       const sm = await env.FILES.get(`library/_summaries/${source.book}/${sec.id}.json`, 'json');
       lines.push(`${sec.title}${sm ? ': ' + sm.summary : ''}`);
     }
-    return lines.length ? `Chapters of the book (with summaries where available):\n${lines.join('\n')}`.slice(0, limit) : '';
+    const list = lines.length ? `Chapters of the book (with summaries where available):\n${lines.join('\n')}`.slice(0, 30000) : '';
+    return one ? `${list}\n\nText of "${sec.title}":\n<source>\n${one.slice(0, limit)}\n</source>` : list;
   }
   const text = await env.FILES.get(`library/_journal/${L}/src/${source.id}.txt`);
   if (!text) return '';

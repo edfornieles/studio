@@ -244,7 +244,7 @@ pre { font: 11px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word
       <div class="chap" id="chap"></div>
       <div class="book" id="bookName"></div>
       <span class="flag" id="flag" hidden>◆ Mother suggestion · tap for note</span>
-      <div class="pacts"><button id="sumBtn">Summary</button><i>·</i><button id="reflectBtn">Reflect</button><i>·</i><button id="noteBtn">Notes</button></div>
+      <div class="pacts"><button id="sumBtn">Summary</button><i>·</i><button id="reflectBtn">Reflect</button><i>·</i><button id="noteBtn">Notes</button><i>·</i><button id="talkBtn">Talk about it</button></div>
     </div>
     <p class="notice" id="notice" role="status" hidden></p>
     <button class="reflect-prompt" id="reflectPrompt" hidden></button>
@@ -1291,6 +1291,13 @@ $('noteBtn').onclick = () => {
   if (!book) return;
   closePlayer(); showTab('journal');
   toJournal({ type: 'note', source: 'book:' + book.id, part: m.sections[idx]?.title || '' });
+};
+// Talk about the ideas of what you're listening to, out loud, in the journal's voice view.
+$('talkBtn').onclick = () => {
+  if (!book) return;
+  pause(); closePlayer(); showTab('journal');
+  const many = m.sections.length > 3;
+  toJournal({ type: 'talk', source: 'book:' + book.id, title: shortTitle(m.title), author: m.author || '', part: many ? m.sections[idx]?.title || '' : '' });
 };
 addEventListener('message', ev => {
   if (ev.origin !== location.origin || !ev.data?.jabber) return;
