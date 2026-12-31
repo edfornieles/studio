@@ -1,6 +1,6 @@
 # Jabber
 
-A personal audiobook library and journal at **https://jabber.edfornieles.com**, used mostly on an iPhone. Links and PDFs become narrated books; the Journal is for a spoken diary, notes on what you've read, talking it over with Claude, and being tested on it later. (The folder is called `margin/` after the first prototype, which is in the git history.)
+A personal audiobook library and journal at **https://jabber.edfornieles.com**, used mostly on an iPhone. Links, PDFs, EPUBs and DRM-free AZW3 ebooks become narrated books; the Journal is for a spoken diary, notes on what you've read, talking it over with Claude, and being tested on it later. (The folder is called `margin/` after the first prototype, which is in the git history.)
 
 ## What's where
 
@@ -35,6 +35,7 @@ No build step. How the two pages talk is under "Journal" at the end of `index.ht
 - Aura 2 is the default for conversation, with selectable speakers; **Auto / Alba** retains the connected Pocket TTS route. These settings are per device and do not affect audiobook generation. New devices use 1× speech; existing speed preferences are retained.
 - A tap during a reply or while Claude is thinking silences it and opens the mic. This is intentionally tap-to-interrupt, not always-on voice barge-in: iOS can route output to the quiet earpiece while the mic is open. Replies stream the first usable phrase and prefetch at most one more; interrupted audio is discarded, while the transcript continues saving.
 - **End** waits for in-flight transcript writes, saves a final thought without generating another reply, then uses the existing wrap-to-notes flow. The existing minimum-length rule for creating notes is unchanged.
+- Both the diary/notes recorder and Talk/Test screens show a small waveform from actual microphone input. It stops when the microphone closes. The display uses local samples only and does not add any audio upload or storage.
 - Existing voice logs record context-ready, first-token, first-sentence and actual playback-start timing. No new persistent storage or services.
 
 Before deploying, run the automated tests below. On a real iPhone in Safari, try a mid-sentence pause of several seconds, a deliberate tap to finish, interrupt while thinking and while playing, end while talking, end during a reply, and test the fallback on a poor connection. Check speaker routing, the transcript and notes. Compare Quick and Deep on the same passage; no provider latency is guaranteed by the mocked tests.
@@ -90,20 +91,23 @@ python generator/run-book.py book.json ... --figures figures.json        # adds 
 ```
 Pages with sizeable pictures or very little text are rendered and described by Claude: a one-line cue that the narrator reads in place ("There's an image here: … Tap Describe if you'd like to hear more about it.") and a fuller description, generated as its own clip. In the player, **Describe this image** appears for 90 s after each cue, plays the description, then returns to the same point. Sections generated before figures existed are regenerated automatically on the next `--figures` run.
 
-## Adding links and PDFs from the phone
+## Adding links and ebooks from the phone
 **Find it and add it** uses Claude's existing web search to identify books, papers and ambiguous titles, with Library Genesis included as a bibliographic discovery catalogue and Open Library/Crossref as fallbacks. Search-result metadata is not a license to use a file: only verified authorized full texts are queued. If Jabber identifies a title but cannot find such a copy, it offers to add the book without audio, with its title and author filled in. You can supply a text or PDF you have permission to use. No new service key or direct download integration is required; catalogue results depend on web indexing and availability.
 
-The **+** button in the Library takes a link (an article, or a link to a PDF) or an uploaded PDF (up to 24 MB). Items go into a private inbox (`/library/_inbox`, handled by the Worker) and show under **Being prepared**. A narrator machine turns them into books:
+The **+** button in the Library takes a link (an article, or a link to a PDF). **Upload** accepts PDF, EPUB and AZW3 files up to 24 MB. Items go into a private inbox (`/library/_inbox`, handled by the Worker) and show under **Being prepared**. A narrator machine turns them into books:
 ```sh
 python generator/process-inbox.py --pdfjs-dir <folder with node_modules/pdfjs-dist>      # keeps watching
 python generator/process-inbox.py --pdfjs-dir ... --once --engine fish --fish-voice ...   # e.g. on the laptop
 ```
+EPUBs are read directly using their metadata, reading order and available chapter titles. AZW3 uses Calibre's `ebook-convert` on the narrator machine to make a temporary EPUB; install Calibre there (on macOS the standard calibre.app is also detected). Both ebook formats must be DRM-free; protected files are rejected without attempting to unlock them. The original uploaded ebook is removed from the inbox once narration succeeds, like other inbox payloads, so keep your original file. No conversion happens on the phone and no new paid service is required; the existing narration engine is used.
+
 PDFs are split by their bookmarks, or into parts of about 15 minutes. Links are fetched and the article text extracted (trafilatura); pages that need a login or JavaScript fail with a message on the phone. Remove a book with `python generator/remove-book.py <id>`.
 
 ## Tests
 From `margin/`:
 ```sh
-npm test            # PDF layout + mocked voice pipeline (no browser)
+npm test            # PDF layout, mocked voice, ebook uploads and waveform (no browser)
+python3 -m unittest discover -s tests -p test_ebooks.py  # synthetic EPUB + mocked AZW3 conversion
 npm run test:ui     # headless Chromium: Library, player, Journal and Notes, with a made-up library; SHOTS=<folder> saves screenshots
 npm run test:lab    # the lock-screen test page; needs lab/audio, which is not in git
 ```
