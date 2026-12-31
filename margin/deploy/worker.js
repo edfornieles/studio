@@ -593,6 +593,31 @@ async function paragraphs(env, text) {
   return { paras: same ? paras : [String(text).replace(/\s+/g, ' ').trim()], byClaude: !!starts };
 }
 
+// Long spoken turns get paragraph breaks for reading (the words themselves never change).
+async function paraTurns(env, e) {
+  for (const t of e.turns) {
+    if (t.role !== 'me' || !t.text || t.text.length < 600) continue;
+    const h = [...t.text].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+    if (t.paras?.h === h) continue;
+    const p = await paragraphs(env, t.text).catch(() => null);
+    if (p && p.paras.length > 1) t.paras = { h, list: p.paras }; else delete t.paras;
+  }
+}
+// The end of a spoken diary conversation: refresh the title and keepers, and the record of threads.
+const WRAP_SCHEMA = { type: 'object', additionalProperties: false, required: ['title', 'keepers'], properties: { title: REPLY_SCHEMA_TITLE(), keepers: REPLY_SCHEMA_KEEPERS() } };
+function REPLY_SCHEMA_TITLE() { return REPLY_SCHEMA.properties.title; }
+function REPLY_SCHEMA_KEEPERS() { return REPLY_SCHEMA.properties.keepers; }
+async function journalWrap(env, L, e) {
+  const known = e.keepers.filter(k => k.status !== 'suggested').map(k => `- ${k.text}`).join('\n');
+  const data = await claude(env, { model: FAST_MODEL, max_tokens: 1500, output_config: { effort: 'low', ...jsonOut(WRAP_SCHEMA) },
+    system: 'A spoken diary conversation has just ended. Give the entry a plain, specific title of 1-4 words, and suggest 0-3 new "keepers": things from what THEY said (not the listener) worth carrying for months, such as an insight, a decision or a connection. Do not repeat keepers they already have. Each keeper is written in their voice ("I…"), with a recall question.',
+    messages: [{ role: 'user', content: `Keepers already kept:\n${known || '(none)'}\n\nThe conversation:\n${e.turns.map(t => (t.role === 'claude' ? 'Listener: ' : 'Them: ') + t.text).join('\n')}` }] });
+  const out = JSON.parse(textOf(data));
+  if (out.title) e.title = out.title;
+  e.keepers = e.keepers.filter(k => k.status !== 'suggested').concat((out.keepers || []).slice(0, 3).map(k => ({ id: newId(), text: k.text, cue: k.cue, status: 'suggested' })));
+  return e;
+}
+
 async function journalReply(env, L, e) {
   const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
   const recent = idx.filter(x => x.id !== e.id).slice(0, 8).map(x => `${x.date.slice(0, 10)}: ${x.title || x.preview}`).join('\n');
@@ -600,13 +625,14 @@ async function journalReply(env, L, e) {
   const texts = [...own.map(x => `- ${x.title}${x.author ? ' by ' + x.author : ''}${x.chapters?.length ? ': ' + x.chapters.map(c => c.title).join('; ') : ''}`), ...lib.map(b => `- ${b.title}${b.author ? ' by ' + b.author : ''} (audiobook)`)].join('\n');
   const known = e.keepers.filter(k => k.status !== 'suggested').map(k => `- (${k.status}) ${k.text}`).join('\n');
   const isJ = (e.kind || 'journal') === 'journal';
+  const lifeTxt = isJ ? lifeSummary(await getLife(env, L).catch(() => ({ threads: [], experiments: [], people: [] }))) : '';
   const [recentDiary, refs] = isJ ? await Promise.all([diaryRecent(env, L).catch(() => ''), diaryRefs(env, L, e.turns.filter(t => t.role === 'me').map(t => t.text).join(' '), 4, 0.55, 3).catch(() => '')]) : ['', ''];
   const convo = e.turns.map(t => ({ role: t.role === 'claude' ? 'assistant' : 'user', content: t.text || '(silence)' }));
   // The API needs alternating turns starting with the user; merge any runs.
   const msgs = [];
   for (const m of convo) { if (msgs.length && msgs.at(-1).role === m.role) msgs.at(-1).content += '\n\n' + m.content; else msgs.push({ ...m }); }
   if (!msgs.length || msgs[0].role !== 'user') msgs.unshift({ role: 'user', content: '(starting an entry)' });
-  if (msgs.at(-1).role !== 'user') throw err('Say something first.', 400);
+  if (msgs.at(-1).role !== 'user') { if (e.turns.length) return e; throw err('Say something first.', 400); } // already answered (a repeated request)
   const data = await claude(env, {
     max_tokens: 2500,
     output_config: { effort: 'low', ...jsonOut(REPLY_SCHEMA) },
@@ -619,6 +645,7 @@ Today is ${new Date().toISOString().slice(0, 10)}.${e.kind === 'notes' ? `
 
 These are NOT journal entries: they are notes on a text${e.source ? ` (${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}${e.source.part ? ', ' + e.source.part : ''})` : ''}. Reply in one or two sentences: point to something that seems unclear, thin or missing from their account, or ask what they made of one part. Return no keepers (they will chunk the notes into parts instead). The title should name the section of the text (1-4 words).` : ''}` },
       { type: 'text', text: `Their texts (for "about"):\n${texts || '(none)'}\n\nRecent entries:\n${recent || '(none yet)'}\n\nKeepers already decided in this entry:\n${known || '(none)'}` },
+      ...(lifeTxt ? [{ type: 'text', text: `What you know of their life from their journal and diary (threads they are carrying, experiments they are trying, people and projects). Use it like a friend's memory: you know who people are; if an experiment or open thread bears on today, you may ask about it.\n\n${lifeTxt}` }] : []),
       ...(recentDiary ? [{ type: 'text', text: `Their latest entries in their diary (a Google Doc they also write in by hand; these may be from the last few days, and they will assume you know them). Use them as you would a friend's memory of recent conversations: pick up threads where relevant, but don't recap them.\n\n${recentDiary}` }] : []),
       ...(refs ? [{ type: 'text', text: `Older entries from their diary (their Google Doc, kept since 2015), chosen because they share words with today's entry. For reference only: if one genuinely connects (the same pattern, person or worry returning), you may mention it briefly with its date, e.g. "In March 2019 you wrote something close to this". Never quote private details they did not raise today, and do not force a link.\n\n${refs}` }] : []),
     ],
@@ -815,8 +842,11 @@ async function claudeStream(env, body, onText) {
 }
 async function talkRequest(env, L, e, mode) {
   let ctx = '';
-  const aboutJournal = e.about === 'journal';
-  if (aboutJournal) {
+  const aboutJournal = e.about === 'journal', diaryEntry = (e.kind || 'journal') === 'journal';
+  if (diaryEntry) {
+    const life = await getLife(env, L).catch(() => null);
+    ctx = `This is a diary entry they are making today (${e.date.slice(0, 10)}), continued out loud.\n\nWhat you know of their life (threads, experiments, people):\n${life ? lifeSummary(life) : '(nothing yet)'}\n\nTheir latest handwritten diary entries:\n${await diaryRecent(env, L, 3).catch(() => '') || '(none)'}`;
+  } else if (aboutJournal) {
     const base = `library/_journal/${L}/`;
     const idx = (await env.FILES.get(base + 'index.json', 'json')) || [];
     const js = idx.filter(x => (x.kind || 'journal') === 'journal').slice(0, 12), texts = [];
@@ -834,7 +864,7 @@ async function talkRequest(env, L, e, mode) {
   const lastSaid = e.turns.filter(t => t.role === 'me').slice(-2).map(t => t.text).join(' ');
   let diary = '';
   if (mode !== 'test') {
-    const [rec, refs] = await Promise.all([e.source || aboutJournal ? '' : diaryRecent(env, L).catch(() => ''), diaryRefs(env, L, lastSaid, aboutJournal ? 6 : e.source ? 2 : 3, aboutJournal ? 0.5 : e.source ? 0.62 : 0.55, aboutJournal ? 6 : e.source ? 0 : 3, (e.diaryKeep ||= [])).catch(() => '')]);
+    const [rec, refs] = await Promise.all([e.source || aboutJournal || diaryEntry ? '' : diaryRecent(env, L).catch(() => ''), diaryRefs(env, L, lastSaid, aboutJournal ? 6 : e.source ? 2 : 3, aboutJournal ? 0.5 : e.source ? 0.62 : 0.55, aboutJournal ? 6 : e.source ? 0 : 3, (e.diaryKeep ||= [])).catch(() => '')]);
     diary = [rec && `Their latest diary entries (a Google Doc they also write in by hand):\n${rec}`, refs && `Older diary entries that relate to what they just said:\n${refs}`].filter(Boolean).join('\n\n');
   }
   const msgs = [];
@@ -847,7 +877,7 @@ async function talkRequest(env, L, e, mode) {
     system: [
       { type: 'text', text: `You are a spoken conversation partner in Jabber Journal. Everything you write is read aloud, so write the way people talk: no lists, no markdown, no headings, no parenthetical asides. Their words reach you through speech recognition, so forgive slips.
 
-${aboutJournal ? `They want to talk about their own journal: the patterns, themes and habits across their entries (in Jabber and in the diary they write by hand, kept since 2015), and how to build better ones. Talk like a perceptive friend who has read all of it closely and remembers. Ground what you say in their own words with dates ("On the 29th you said…", "Back in March 2019 you wrote…"), so it stays honest; notice what recurs, what has changed over time, and what they might not see themselves. They have asked for help here, so you may suggest things, but never lecture and never use therapy-speak. When a pattern is clear and they want to change it, help them design one small, concrete experiment (one thing, a specific when, easy to check, e.g. "the first hour of the day on the Mother text, before any coding"), agree on it in their words, and say you'll check in on it. If an experiment is running, ask how it is going and help them review it honestly after a week or two: keep it, adjust it or drop it. Usually 60-140 words a turn, flowing spoken sentences; one question at most. Private material: use what bears on what they are asking, and don't bring up painful details they haven't raised.` : mode === 'test' ? 'They asked you to test them. Ask one open question at a time about a core idea in the material below. Keep test turns under 50 words.' : 'Talk like two intellectuals who have both read the same book, over a long dinner. You have read it closely and have your own views. When they raise a point, engage with it properly: say what Cusk actually does with it (paraphrase or briefly quote the passage), what you make of it, where it is strong or slippery, and connect it to other parts of the book, to their notes, or to other writers and ideas where that helps. Offer your own reading, and disagree when you do. Usually 80-160 words a turn, in flowing spoken sentences. You do not have to end with a question; when you do, make it a real one you are curious about, not a quiz. If they ask you to test them, switch to one open question at a time about a core idea.'}
+${diaryEntry ? `You are the listener in their spoken diary, now talking with them out loud about today's entry, like a good friend who is paying attention and knows their life (you know the people they mention from the record below). Reflect back what seems to matter, notice links to their open threads or experiments where they are real, and ask at most one question that helps them go further. No advice unless asked, no therapy-speak, no praise, no summaries of what they just said. Usually 30-90 words a turn.` : aboutJournal ? `They want to talk about their own journal: the patterns, themes and habits across their entries (in Jabber and in the diary they write by hand, kept since 2015), and how to build better ones. Talk like a perceptive friend who has read all of it closely and remembers. Ground what you say in their own words with dates ("On the 29th you said…", "Back in March 2019 you wrote…"), so it stays honest; notice what recurs, what has changed over time, and what they might not see themselves. They have asked for help here, so you may suggest things, but never lecture and never use therapy-speak. When a pattern is clear and they want to change it, help them design one small, concrete experiment (one thing, a specific when, easy to check, e.g. "the first hour of the day on the Mother text, before any coding"), agree on it in their words, and say you'll check in on it. If an experiment is running, ask how it is going and help them review it honestly after a week or two: keep it, adjust it or drop it. Usually 60-140 words a turn, flowing spoken sentences; one question at most. Private material: use what bears on what they are asking, and don't bring up painful details they haven't raised.` : mode === 'test' ? 'They asked you to test them. Ask one open question at a time about a core idea in the material below. Keep test turns under 50 words.' : 'Talk like two intellectuals who have both read the same book, over a long dinner. You have read it closely and have your own views. When they raise a point, engage with it properly: say what Cusk actually does with it (paraphrase or briefly quote the passage), what you make of it, where it is strong or slippery, and connect it to other parts of the book, to their notes, or to other writers and ideas where that helps. Offer your own reading, and disagree when you do. Usually 80-160 words a turn, in flowing spoken sentences. You do not have to end with a question; when you do, make it a real one you are curious about, not a quiz. If they ask you to test them, switch to one open question at a time about a core idea.'}
 
 When they answer a recall question, this is not an exam and nobody is being marked. What matters is the core idea, in their own words. If they have the gist, say so plainly ("Yes, that's it") and move on or go deeper; do not say "close", do not correct their wording, and do not swap their phrasing for the notes' phrasing. Only if they miss the core idea, give it back in one plain sentence. Details they remember from the book that are not in the notes are welcome: take them as theirs, don't flag them as unverified.
 
@@ -1144,6 +1174,7 @@ async function journal(req, env, path, L, url, ctx) {
     if (action === 'reply' && req.method === 'POST') {
       const e = await journalReply(env, L, await loadEntry(env, L, id));
       delete e.lastError;
+      await paraTurns(env, e);
       const mine = e.turns.filter(t => t.role === 'me');
       if ((e.kind || 'journal') === 'journal' && mine.length > (e.lifeAt || 0)) {
         const fresh = mine.slice(e.lifeAt || 0).map(t => t.text).join('\n'); e.lifeAt = mine.length;
@@ -1231,6 +1262,16 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
     }
     if (action === 'wrap' && req.method === 'POST') { // a conversation about the journal ended: note what it settled
       const e = await loadEntry(env, L, id);
+      if ((e.kind || 'journal') === 'journal') { // a diary entry talked through out loud
+        const mine = e.turns.filter(t => t.role === 'me');
+        if (mine.length <= (e.lifeAt || 0) && !url.searchParams.get('force')) return json(e);
+        await journalWrap(env, L, e).catch(() => {});
+        await paraTurns(env, e);
+        const fresh = mine.slice(e.lifeAt || 0).map(t => t.text).join('\n'); e.lifeAt = mine.length;
+        await saveEntry(env, L, e);
+        later(updateLife(env, L, fresh, e.date.slice(0, 10), 'Jabber diary entry'));
+        return json(e);
+      }
       if (e.about !== 'journal' || e.turns.length <= (e.lifeAt || 0)) return json({ ok: true });
       const fresh = e.turns.slice(e.lifeAt || 0).map(t => (t.role === 'claude' ? 'AI: ' : 'Them: ') + t.text).join('\n');
       e.lifeAt = e.turns.length; await saveEntry(env, L, e);

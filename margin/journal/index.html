@@ -67,6 +67,8 @@ svg:not([fill]) { fill: currentColor; }
 .big:active { transform: scale(.96); }
 .talk .sub { font-size: 13px; color: var(--soft); margin-top: 10px; }
 .talk .sub button { color: var(--soft); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.contvoice { align-self: center; display: inline-flex; align-items: center; gap: 8px; margin: 8px 0 4px; padding: 9px 16px; border-radius: 999px; background: var(--surface); box-shadow: 0 1px 0 var(--faint); font-weight: 600; font-size: 14px; }
+.contvoice svg { width: 16px; height: 16px; }
 .jtalk { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; background: var(--surface); border-radius: 16px; padding: 12px 14px; margin: 14px 0 4px; box-shadow: 0 1px 0 var(--faint); }
 .jtalk .ti { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; }
 .jtalk .ti svg { width: 17px; height: 17px; }
@@ -656,10 +658,14 @@ function renderEntry() {
     if (t.role === 'claude') { html += `<div class="msg-ai">${esc(t.text)}</div>`; return; }
     if (editing === i) { html += `<div class="msg-me"><textarea id="fix">${esc(t.text)}</textarea><div class="acts"><button data-save="${i}">Save</button><button data-canceledit>Cancel</button></div></div>`; return; }
     const audio = (t.audio || []).length;
-    html += `<div class="msg-me">${esc(t.text || (audio ? '(no words heard)' : ''))}<div class="acts">${audio ? `<button data-play="${i}">${playing === i ? I.pause : I.play}${playing === i ? 'Pause' : 'Listen'}</button>` : ''}<button data-edit="${i}">Fix text</button></div></div>`;
+    const norm = x => String(x).replace(/\s+/g, ' ').trim();
+    const shown = t.paras?.list && norm(t.paras.list.join(' ')) === norm(t.text) ? t.paras.list.join('\n\n') : t.text; // paragraphs, same words
+    html += `<div class="msg-me">${esc(shown || (audio ? '(no words heard)' : ''))}<div class="acts">${audio ? `<button data-play="${i}">${playing === i ? I.pause : I.play}${playing === i ? 'Pause' : 'Listen'}</button>` : ''}<button data-edit="${i}">Fix text</button></div></div>`;
   });
   if (busy) html += `<div class="typing">${esc(busy)}</div>`;
+  else if (e && !notes && turns.some(t => t.role === 'claude')) html += `<button class="contvoice" id="contvoice">${I.wave}<span>Talk it through out loud</span></button>`;
   $('thread').innerHTML = html;
+  if ($('contvoice')) $('contvoice').onclick = () => { unlockAudio(); openVoice('talk', null, '', { talkId: entry.id, from: entry.id, diaryEntry: true, start: true }); };
   $('status').innerHTML = lastErr ? `<p class="err">${esc(lastErr.message)}${lastErr.retry ? ' · <button id="retry">Try again</button>' : ''}</p>` : (e?.lastError ? `<p class="err">${esc(e.lastError)}</p>` : '');
   if (lastErr?.retry) $('retry').onclick = () => { const r = lastErr.retry; lastErr = null; r(); };
   $('thread').querySelectorAll('[data-play]').forEach(b => b.onclick = () => togglePlay(+b.dataset.play));
@@ -914,7 +920,7 @@ const V = { mode: 'talk', source: null, sourceTitle: '', state: 'idle', entryId:
 const orb = $('orb'), voiceOut = $('voiceOut');
 
 function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
-  Object.assign(V, { mode, source, sourceTitle, about: opts.about || null, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
+  Object.assign(V, { mode, source, sourceTitle, about: opts.about || null, diaryEntry: !!opts.diaryEntry, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
   $('voice').classList.add('open'); document.body.style.overflow = 'hidden';
   renderVoice();
   // Opened by a tap on "Talk out loud" or "Test me": start straight away, no second tap.
@@ -922,16 +928,21 @@ function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
 }
 function closeVoice() {
   vlog('close', V.state); flushLog();
-  if (V.about === 'journal' && V.entryId && V.entryId !== 'new') fetch(withKey(`${API}/e/${V.entryId}/wrap`), { method: 'POST', keepalive: true }).catch(() => {});
+  if (V.about === 'journal' && !V.diaryEntry && V.entryId && V.entryId !== 'new') fetch(withKey(`${API}/e/${V.entryId}/wrap`), { method: 'POST', keepalive: true }).catch(() => {});
   stopListening(true); stopSpeaking();
   V.state = 'idle';
   $('voice').classList.remove('open');
+  if (V.diaryEntry && entry?.id === V.from) { // back to the diary entry: refresh its title, keepers and paragraphs
+    busy = 'Updating the entry…'; renderEntry();
+    post('/e/' + V.from + '/wrap', {}).then(r => { if (r?.id === entry?.id) entry = r; }).catch(() => {}).finally(() => { busy = ''; renderEntry(); scrollDown(); });
+    document.body.style.overflow = ''; return;
+  }
   if (V.from && entry?.id === V.from) { api('').then(i => { index = i; loadTalk(); }); return; } // back to the notes' Talk page
   document.body.style.overflow = '';
   renderHome();
 }
 $('vclose').onclick = closeVoice; $('vend').onclick = closeVoice;
-document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = () => { if (V.state !== 'idle') { stopListening(true); stopSpeaking(); } Object.assign(V, { mode: b.dataset.vmode, about: b.dataset.vmode === 'test' ? null : V.about, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' }); renderVoice(); });
+document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = () => { if (V.state !== 'idle') { stopListening(true); stopSpeaking(); } Object.assign(V, { mode: b.dataset.vmode, diaryEntry: false, about: b.dataset.vmode === 'test' ? null : V.about, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' }); renderVoice(); });
 
 const vrate = () => +(store.get('voice-rate') || 1.2);
 const vdepth = () => store.get('voice-depth') || 'quick';
@@ -946,7 +957,7 @@ function renderVoice() {
   const due = dueCards().filter(c => V.entryOnly ? c.entry === V.entryOnly : (!V.sourceTitle || c.source === V.sourceTitle)).length;
   $('vsrc').innerHTML = V.mode === 'test'
     ? `${V.sourceTitle ? 'On <b>' + esc(V.sourceTitle) + '</b>' : 'Everything you’ve kept'} · ${due} due · <button id="vpick">Change</button>`
-    : V.about === 'journal' ? `About <b>your journal</b>` : `About <b>${esc(V.sourceTitle || 'anything')}</b> · <button id="vpick">Change</button>`;
+    : V.diaryEntry ? `About <b>today’s entry</b>` : V.about === 'journal' ? `About <b>your journal</b>` : `About <b>${esc(V.sourceTitle || 'anything')}</b> · <button id="vpick">Change</button>`;
   if ($('vpick')) $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.entryId = 'new'; V.queue = []; renderVoice(); }, { allowNone: true });
   orb.className = 'orb ' + V.state;
   orb.innerHTML = V.state === 'speaking' ? I.wave : I.mic;
