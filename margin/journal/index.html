@@ -69,6 +69,7 @@ svg:not([fill]) { fill: currentColor; }
 .talk .sub button { color: var(--soft); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .contvoice { align-self: center; display: inline-flex; align-items: center; gap: 8px; margin: 8px 0 4px; padding: 9px 16px; border-radius: 999px; background: var(--surface); box-shadow: 0 1px 0 var(--faint); font-weight: 600; font-size: 14px; }
 .contvoice svg { width: 16px; height: 16px; }
+.lifelink { display: block; margin: 8px 2px 0; font-size: 13px; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }
 .jtalk { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; background: var(--surface); border-radius: 16px; padding: 12px 14px; margin: 14px 0 4px; box-shadow: 0 1px 0 var(--faint); }
 .jtalk .ti { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; }
 .jtalk .ti svg { width: 17px; height: 17px; }
@@ -431,11 +432,15 @@ async function renderLife() {
   const wk = w => new Date(w + 'T12:00:00Z').toLocaleDateString([], { day: 'numeric', month: 'long' });
   let h = `<button class="jtalk" id="jtalk"><span class="ti">${I.wave}</span><span><b>Talk about your journal</b><small>Patterns, threads, what you’re trying${exps.length ? ` · ${exps.length} experiment${exps.length > 1 ? 's' : ''} running` : ''}</small></span></button>`;
   if (letter) h += `<div class="letter"><div class="label">Sunday letter · ${esc(wk(letter.week))}</div><p class="ltext">${esc(letter.text.split('\n')[0].slice(0, 220))}…</p><div class="lact"><button id="lread">Read</button><button id="llisten">Listen</button></div></div>`;
-  if (open.length || exps.length) {
-    h += `<div class="label" style="margin:18px 0 4px">Threads</div><ul class="life">${open.slice(0, 6).map(t => `<li><span class="dot ${t.status}"></span><span><b>${esc(t.title)}</b><small>${esc(t.history.at(-1)?.note || '')}</small></span></li>`).join('')}`;
+  if (open.length || exps.length) h += `<button class="lifelink" id="lifelink">Threads &amp; experiments · ${open.length + exps.length}</button>`;
+  const lifePage = () => {
+    let h = '';
+    h += `<h2>Threads &amp; experiments</h2><p class="sub">Kept from your journal and diary, so conversations can pick them up.</p><ul class="life">${open.map(t => `<li><span class="dot ${t.status}"></span><span><b>${esc(t.title)}</b><small>${esc(t.history.at(-1)?.note || '')}</small></span></li>`).join('')}`;
     h += exps.map(x => `<li><span class="dot exp"></span><span><b>Trying: ${esc(x.title)}</b><small>${esc(x.plan)}${x.checkins.length ? ' · ' + x.checkins.slice(-5).map(c => c.did === 'yes' ? '●' : c.did === 'partly' ? '◐' : c.did === 'no' ? '○' : '').join('') : ''}</small></span></li>`).join('') + '</ul>';
-  }
+    return h;
+  };
   box.innerHTML = h;
+  if ($('lifelink')) $('lifelink').onclick = () => openSheet(lifePage());
   $('jtalk').onclick = () => openVoice('talk', null, 'your journal', { start: true, about: 'journal' });
   if (letter) {
     $('lread').onclick = () => { openSheet(`<div class="label">Sunday letter · ${esc(wk(letter.week))}</div>${letter.text.split(/\n\s*\n/).map(p => `<p class="lpara">${esc(p)}</p>`).join('')}`); };
