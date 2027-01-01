@@ -155,6 +155,18 @@ async function run(name, viewport, colorScheme) {
     assert.equal(await journalOpen(), true); assert.ok(await page.isVisible('#mini'));
     await j.evaluate(() => openVoice('talk', null, 'your journal', { about: 'journal', greeting: 'You left the coat out of it.' })); await settle(); await shot('13-voice'); await j.click('#vend'); await settle(); assert.ok(await page.isVisible('#mini'));
   });
+  await step('voice screen: long words never push the circle into the controls or hide the reply', async () => {
+    const size = page.viewportSize();
+    for (const h of [size.height, 670, 560]) {
+      await page.setViewportSize({ width: size.width, height: h });
+      await j.evaluate(() => { openVoice('talk', null, 'your journal', { about: 'journal' }); Object.assign(V, { state: 'speaking', heard: 'I think it is something about people who give themselves up for others. '.repeat(8), said: 'That makes sense of why it is the boy who gets you. He is the person nobody came for, and then somebody did. What did it change, seeing it?' }); renderVoice(); });
+      await settle(); if (h === 670) await shot('14-voice-long');
+      const r = await j.evaluate(() => { const b = q => document.querySelector(q).getBoundingClientRect(); return { opts: b('.vopts').bottom, orb: b('#orb').top, orbEnd: b('#orb').bottom, state: b('#vstate').top, last: b('#vlast'), ai: b('#vlast .ai').top, end: b('#vend').top }; });
+      assert.ok(r.orb - r.opts >= 14, `circle clears the controls at ${h}`); assert.ok(r.state >= r.orbEnd); assert.ok(r.last.bottom <= r.end); assert.ok(r.last.bottom - r.ai > 50, `reply shows at ${h}`);
+      await j.click('#vend'); await settle();
+    }
+    await page.setViewportSize(size);
+  });
   await step('no script errors', async () => assert.deepEqual(errors, []));
   await page.close();
 }
