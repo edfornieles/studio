@@ -2,7 +2,13 @@
 
 Read `README.md` first. You are making a second version of the spoken conversation, to be compared with the current one by talking to both on an iPhone.
 
-**Branch:** start from `claude/margin-prototype-as2x2q`, work on `codex/voice`. If you have already started, merge the latest of that branch in: some of what follows changed on 1 January 2027.
+**Branch:** your work is on `codex/voice`, which started from `ae4f14f` (31 December 2026). `claude/margin-prototype-as2x2q` has moved on since. Before the comparison, please merge its latest commit into `codex/voice`. Expect conflicts in `README.md`, `deploy/worker.js` and `generator/process-inbox.py`.
+
+What is new there, to keep when you merge:
+- Longer replies (`TURN_TAKING`) and the voice screen layout, both described below.
+- The narrator now runs on the owner's Mac (`generator/install.sh`, and `narrator()` in the Worker). Adding anything to the inbox must ring its bell (`env.FILES.put(BELL, newId)`), or it may wait up to half an hour. Your EPUB and AZW3 uploads need this too.
+- That Mac installs only the files listed in `install.sh` and the packages in `requirements.txt`, so `ebooks.py` has to be added to the list. It does not have Calibre, which your AZW3 conversion needs: fail with a clear message when it is missing.
+- `process-inbox.py` resumes interrupted books from a saved `<id>.book` file.
 
 ## Where things are
 - `journal/index.html`, from `openVoice` on: the voice screen (listening, turn-taking, playback).
