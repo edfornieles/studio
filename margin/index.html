@@ -696,23 +696,24 @@ function paperSheet() {
 }
 
 // ---------- add links & PDFs (inbox) ----------
-let inboxItems = [], inboxTimer = 0;
+let inboxItems = [], inboxTimer = 0, narrator = null; // narrator: {at, machine}, when it last checked in
 async function loadInbox() {
   if (!KEY) return;
   let listed;
-  try { listed = (await getJSON('/library/_inbox' + q)).items || []; } catch { return; }
+  try { const r = await getJSON('/library/_inbox' + q); listed = r.items || []; narrator = r.narrator; } catch { return; }
   const recent = inboxItems.filter(i => !listed.some(l => l.id === i.id) && i.status === 'queued' && Date.now() - i.created < 120000);
   // Finished items are deleted by the processor; hide any whose book is already complete in case a delete lagged.
   const complete = id => books.some(b => b.id === id && b.ready === b.sections);
   inboxItems = [...recent, ...listed].filter(i => !(i.bookId && complete(i.bookId)));
   renderInbox();
   clearTimeout(inboxTimer);
-  if (inboxItems.length) inboxTimer = setTimeout(async () => {
+  if (inboxItems.length) inboxTimer = setTimeout(async function again() {
+    if (document.hidden) { inboxTimer = setTimeout(again, 30000); return; }
     const before = inboxItems.map(i => i.id + i.status + i.detail).join();
     await loadInbox();
     const now = inboxItems.map(i => i.id + i.status + i.detail).join();
     if (before !== now) reloadBooks();
-  }, 15000);
+  }, 30000);
 }
 async function reloadBooks() {
   try {
@@ -720,6 +721,13 @@ async function reloadBooks() {
     await Promise.all(books.map(async b => { if (!manifests[b.id] || b.ready !== manifests[b.id].sections.filter(s => s.file).length) { try { manifests[b.id] = await getJSON(lib(b.id) + 'manifest.json' + q); } catch {} } }));
     renderLibrary();
   } catch {}
+}
+// What an item is really doing. Nothing is lost while the narrator is off; it carries on when it's back.
+function inboxState(it) {
+  if (it.status === 'failed') return { text: 'Couldn’t add: ' + it.detail };
+  const on = narrator && Date.now() - narrator.at < 40 * 60000, moving = it.status !== 'queued' && Date.now() - (it.updated || 0) < 45 * 60000;
+  if (moving || on || Date.now() - it.created < 3 * 60000) return { text: it.detail, busy: true };
+  return { text: narrator ? `${it.status === 'queued' ? 'Saved' : 'Paused'}. ${narrator.machine || 'Your Mac'} is asleep or off; it ${it.status === 'queued' ? 'starts' : 'carries on'} by itself when it’s back` : 'Saved, but no narrator is installed on your Mac yet' };
 }
 function renderInbox() {
   const box = $('inboxBox');
@@ -733,8 +741,9 @@ function renderInbox() {
     const meta = document.createElement('div'); meta.className = 'meta';
     const t = document.createElement('div'); t.className = 't'; t.textContent = it.title || it.name;
     const c = document.createElement('div'); c.className = 'c' + (it.status === 'failed' ? ' fail' : '');
-    if (it.status !== 'failed') { const sp = document.createElement('span'); sp.className = 'spin'; c.append(sp); }
-    c.append(it.status === 'failed' ? 'Couldn’t add: ' + it.detail : it.detail);
+    const st = inboxState(it);
+    if (st.busy) { const sp = document.createElement('span'); sp.className = 'spin'; c.append(sp); }
+    c.append(st.text);
     meta.append(t, c);
     row.append(ico, meta);
     if (it.status === 'queued' || it.status === 'failed') {

@@ -1,6 +1,6 @@
 // Serves the Margin/Jabber static files from Workers KV (binding: FILES).
 // Supports HTTP Range requests, which iOS Safari needs for <audio>.
-const TYPES = { gs: 'text/plain; charset=utf-8',
+const TYPES = { gs: 'text/plain; charset=utf-8', sh: 'text/plain; charset=utf-8', txt: 'text/plain; charset=utf-8', py: 'text/plain; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
   html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8',
   json: 'application/json; charset=utf-8', webmanifest: 'application/manifest+json', mp3: 'audio/mpeg',
   png: 'image/png', jpg: 'image/jpeg', pdf: 'application/pdf', md: 'text/markdown; charset=utf-8', svg: 'image/svg+xml',
@@ -19,11 +19,11 @@ async function inbox(req, env, url) {
   if (req.method === 'GET') {
     const list = await env.FILES.list({ prefix });
     const items = await Promise.all(list.keys.filter(k => k.name.endsWith('.json')).map(k => env.FILES.get(k.name, 'json')));
-    return json({ items: items.filter(Boolean).sort((a, b) => b.created - a.created) });
+    return json({ items: items.filter(Boolean).sort((a, b) => b.created - a.created), narrator: await env.FILES.get(SEEN, 'json') });
   }
   if (req.method === 'DELETE' && id) {
     await env.FILES.delete(prefix + id + '.json');
-    await env.FILES.delete(prefix + id + '.pdf');
+    await Promise.all(['.pdf', '.txt', '.book'].map(x => env.FILES.delete(prefix + id + x)));
     return json({ ok: true });
   }
   if (req.method !== 'POST') return json({ error: 'method' }, 405);
@@ -47,6 +47,7 @@ async function inbox(req, env, url) {
       item = { id: newId, kind: 'text', name: title.slice(0, 200), title: title.slice(0, 200), size: text.length };
       Object.assign(item, { status: 'queued', detail: 'Waiting for the narrator', created: Date.now() });
       await env.FILES.put(prefix + newId + '.json', JSON.stringify(item));
+      await env.FILES.put(BELL, newId);
       return json(item, 201);
     }
     let found = null;
@@ -66,7 +67,41 @@ async function inbox(req, env, url) {
   }
   Object.assign(item, { status: 'queued', detail: 'Waiting for the narrator', created: Date.now() });
   await env.FILES.put(prefix + newId + '.json', JSON.stringify(item));
+  await env.FILES.put(BELL, newId);
   return json(item, 201);
+}
+
+// The narrator: a program on the owner's Mac (generator/install.sh) that turns inbox items into
+// audiobooks. It has its own key, which opens the inbox and the audiobooks and nothing else: no
+// diary, notes or settings. It asks for the bell (one cheap read) and looks in the inbox when it changes.
+const BELL = 'library/_narrator/bell', SEEN = 'library/_narrator/seen.json', NKEYS = 'library/_narrator/keys.json';
+const sha = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
+async function narrator(req, env, path, url) {
+  const given = (req.headers.get('authorization') || '').replace(/^Bearer /, '');
+  const keys = (await env.FILES.get(NKEYS, 'json')) || [];
+  const rest = path.slice('/library/_narrator/'.length);
+  if (rest === 'join' && req.method === 'POST') { // installing: the owner's key gets the machine a key of its own
+    if (!env.ACCESS_KEY || given !== env.ACCESS_KEY) return json({ error: 'That key isn’t right.' }, 401);
+    const key = 'n_' + [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2, '0')).join('');
+    await env.FILES.put(NKEYS, JSON.stringify([...keys, await sha(key)].slice(-3)));
+    return json({ key });
+  }
+  if (!given || !keys.includes(await sha(given))) return json({ success: false, errors: ['key'] }, 401);
+  if (rest === 'bell') {
+    const seen = await env.FILES.get(SEEN, 'json'), machine = (url.searchParams.get('machine') || '').slice(0, 60);
+    if (!seen || seen.machine !== machine || Date.now() - seen.at > 15 * 60000) await env.FILES.put(SEEN, JSON.stringify({ at: Date.now(), machine }));
+    return json({ bell: await env.FILES.get(BELL) });
+  }
+  // The same shape as Cloudflare's storage API, so the generator's scripts work either way.
+  const m = rest.match(/^storage\/kv\/namespaces\/jabber\/(keys|values\/(.+))$/);
+  const ok = k => /^library\/(index\.json$|_inbox\/|[a-z0-9][a-z0-9-]*\/)/.test(k) && !k.includes('..');
+  const key = m?.[2] || url.searchParams.get('prefix') || '';
+  if (!m || !ok(key)) return json({ success: false, errors: ['not allowed'] }, 403);
+  if (m[1] === 'keys') return json({ success: true, result: (await env.FILES.list({ prefix: key })).keys.map(k => ({ name: k.name })) });
+  if (req.method === 'GET') { const b = await env.FILES.get(key, 'stream'); return b ? new Response(b, { headers: { 'cache-control': 'no-store' } }) : json({ success: false }, 404); }
+  if (req.method === 'PUT') { await env.FILES.put(key, await req.arrayBuffer()); return json({ success: true }); }
+  if (req.method === 'DELETE') { await env.FILES.delete(key); return json({ success: true }); }
+  return json({ success: false }, 405);
 }
 
 // Search the web for the text someone describes ("Solnit's essay on walking"), and pick
@@ -120,7 +155,7 @@ async function progress(req, env, path, listener) {
 // journal/backup.gs. Access keys, the Anthropic key and the inbox are left out.
 async function backup(env, path, listener) {
   if (listener !== 'owner') return json({ error: 'Only the library owner can make backups.' }, 403);
-  const ok = k => k.startsWith('library/') && !/^library\/_(secrets|keys|inbox|backup)/.test(k);
+  const ok = k => k.startsWith('library/') && !/^library\/_(secrets|keys|inbox|backup|narrator)/.test(k);
   const name = path.slice('/library/_backup/'.length);
   if (name) {
     const body = ok(name) && await env.FILES.get(name, 'stream');
@@ -1359,6 +1394,7 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     let path = decodeURIComponent(url.pathname);
+    if (path.startsWith('/library/_narrator/')) return narrator(req, env, path, url);
     const isInbox = path === '/library/_inbox' || path.startsWith('/library/_inbox/');
     const isProgress = path.startsWith('/library/_progress/');
     const isSettings = path === '/library/_settings';

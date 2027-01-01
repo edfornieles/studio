@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "deploy"))
 import generate  # noqa: E402
 from tts_engines import add_engine_args, make_engine  # noqa: E402
-from deploy import call, must, namespace, API, TOKEN  # noqa: E402
+from deploy import call, must, namespace, API, TOKEN, UA  # noqa: E402
 
 
 def kv_put(ns, key, data, ctype="application/octet-stream"):
@@ -40,8 +40,9 @@ def kv_get(ns, key):
     """Raw bytes of a KV value, or None if missing."""
     req = urllib.request.Request(f"{API}/storage/kv/namespaces/{ns}/values/{urllib.request.quote(key, safe='')}")
     req.add_header("Authorization", f"Bearer {TOKEN}")
+    req.add_header("User-Agent", UA)
     try:
-        with urllib.request.urlopen(req) as r:
+        with urllib.request.urlopen(req, timeout=300) as r:
             return r.read()
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -172,6 +173,14 @@ def main():
         entry["added"] = old.get("added") or int(time.time() * 1000)  # first publish = when it was added
         index["books"] = [b for b in index["books"] if b["id"] != args.id] + [entry]
         kv_put(ns, "library/index.json", json.dumps(index, ensure_ascii=False).encode(), "application/json")
+
+    # Carry on from what is already published, e.g. by another machine that stopped halfway.
+    pub = (json.loads(kv_get(ns, prefix + "manifest.json") or b"{}")).get("sections", [])
+    if [s["title"] for s in pub] == [s["title"] for s in sections]:
+        for i, s in enumerate(pub, 1):
+            side = work / f"section-{i:02d}.json"
+            if s.get("file") and not side.exists():
+                side.write_text(json.dumps({k: v for k, v in s.items() if k not in ("id", "title", "pages", "kind", "est")}, ensure_ascii=False))
 
     if args.manifest_only:
         publish_manifest(); return

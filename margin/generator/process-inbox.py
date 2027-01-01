@@ -2,7 +2,7 @@
 """Turn links and PDFs dropped into Jabber's inbox into books.
 
 Runs on whatever machine does the narration (a Claude Code cloud session now,
-your laptop later). It polls the private inbox, and for each new item:
+or the Mac, see install.sh). It polls the private inbox, and for each new item:
   1. PDF: extracts text by bookmarks (or ~15-minute parts) with pdf-to-book.mjs
      link: fetches the page and extracts the article text (trafilatura);
            a link to a PDF is treated as a PDF
@@ -12,14 +12,22 @@ your laptop later). It polls the private inbox, and for each new item:
     python generator/process-inbox.py --pdfjs-dir <folder with node_modules/pdfjs-dist> [--once]
         [engine options, e.g. --engine fish --fish-voice ...]
 
-Needs: pip install pocket-tts trafilatura; node; poppler-utils; ffmpeg.
+A narrator that stops halfway loses nothing: items it was working on are picked up again when
+it restarts, or by another narrator after 45 minutes, and finished sections are kept.
+
+Needs: pip install pocket-tts trafilatura pypdfium2 pillow; node; ffmpeg.
 """
 import argparse
 import json
+import html as htmllib
+import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -27,11 +35,18 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "deploy"))
-from deploy import call, namespace, API  # noqa: E402
+from deploy import call, namespace, API, NARRATOR, UA as APP_UA  # noqa: E402
 from tts_engines import add_engine_args  # noqa: E402
 
 PREFIX = "library/_inbox/"
 ns_global = None
+MACHINE = re.sub(r"\.local$", "", platform.node())[:60] or "narrator"
+STALE = 45 * 60 * 1000  # no news for this long: whoever had it has stopped
+LOCK = threading.Lock()
+
+
+class Retry(Exception):
+    """Worth another go (network, sleep, a crash), unlike a page that can't be read."""
 UA = "Mozilla/5.0 (compatible; JabberReader/1.0; personal listening app)"
 
 
@@ -60,8 +75,9 @@ def kv_delete(ns, key):
 
 
 def update(ns, item, **fields):
-    item.update(fields, updated=int(time.time() * 1000))
-    kv_put(ns, PREFIX + item["id"] + ".json", json.dumps(item).encode(), "application/json")
+    with LOCK:
+        item.update(fields, updated=int(time.time() * 1000), machine=MACHINE)
+        kv_put(ns, PREFIX + item["id"] + ".json", json.dumps(item).encode(), "application/json")
     print(f"[{item['id']}] {item['status']}: {item.get('detail', '')}", flush=True)
 
 
@@ -103,8 +119,9 @@ def pdf_book(pdf_path, name, work, args):
         sec["title"] = book["title"]
         sec["intro"] = book["title"] + "."
         sec["text"] = book["title"] + "." + sec["text"][len("Part 1."):]
-    subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-jpeg", "-jpegopt", "quality=85", "-scale-to", "900", "-singlefile",
-                    str(pdf_path), str(work / "cover")], check=True)
+    import pypdfium2
+    page = pypdfium2.PdfDocument(str(pdf_path))[0]
+    page.render(scale=900 / max(page.get_size())).to_pil().convert("RGB").save(work / "cover.jpg", quality=85)
     out.write_text(json.dumps(book, ensure_ascii=False))
     return book, work / "cover.jpg"
 
@@ -127,6 +144,46 @@ BLOCKED = ("This site blocks automatic downloads. On your phone: open the articl
            "copy its text and use “Paste text” in Add, or in Safari use Share › Options › PDF and upload the PDF.")
 
 
+def gutenberg_book(page, item, work):
+    """A Project Gutenberg book, by its own chapters. None if it doesn't look like one."""
+    page = re.split(r"\*\*\* ?END OF TH|id=.pg-footer", page)[0]
+    text_of = lambda h: re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"<[^>]+>", " ", h))).strip()
+    heads = list(re.finditer(r"<h([1-4])[^>]*>(.*?)</h\1>", page, re.S))
+    marked = [m for m in heads if re.match(r"(chapter|book|part|letter|act|preface|introduction|prologue|epilogue|[ivxlc]+\.?$|[ivxlc]+\. |\d+\.)", text_of(m[2]), re.I)]
+    if len(marked) < 3:
+        return None
+    level = min(("1234"), key=lambda n: -sum(m[1] == n for m in marked))
+    marked = [m for m in marked if m[1] == level]
+    secs = []
+    for m, nxt in zip(marked, marked[1:] + [None]):
+        paras = [text_of(re.sub(r"<(sup|span class=.pagenum)[^>]*>.*?</(sup|span)>", "", p, flags=re.S)).replace("—", " – ")
+                 for p in re.findall(r"<p[^>]*>(.*?)</p>", page[m.end():nxt.start() if nxt else len(page)], re.S)]
+        paras = [re.sub(r" {2,}", " ", p) for p in paras if p]
+        size = sum(map(len, paras))
+        if size < 300:
+            continue
+        title = text_of(m[2]).strip(" .")
+        if re.search(r"[A-Z’' ]{6}", title):  # printed in capitals
+            small = {"a", "the", "of", "and", "at", "in", "to", "on", "for"}
+            title = " ".join(w if re.fullmatch(r"[IVXLC]+\.?", w) else w.lower() if k and w.lower() in small else w.capitalize() for k, w in enumerate(title.split()))
+        groups, cur, want = [], [], size / -(-size // 72000)  # about an hour at most
+        for p in paras:
+            cur.append(p)
+            if sum(map(len, cur)) >= want:
+                groups.append(cur); cur = []
+        if cur:
+            groups.append(cur)
+        for k, g in enumerate(groups, 1):
+            t = title + (f", part {k}" if len(groups) > 1 else "")
+            secs.append({"title": t, "intro": t + ".", "text": t + ".\n\n" + "\n\n".join(g)})
+    if len(secs) < 3:
+        return None
+    found = item.get("found") or {}
+    book = {"title": found.get("title") or item.get("title") or item["name"], "author": found.get("author") or "", "source": item["url"], "sections": secs, "notes": []}
+    (work / "book.json").write_text(json.dumps(book, ensure_ascii=False))
+    return book
+
+
 def url_book(item, work, args):
     try:
         data, ctype = fetch(item["url"])
@@ -145,6 +202,10 @@ def url_book(item, work, args):
         return (*pdf_book(pdf, item["url"].rstrip("/").split("/")[-1] or "Document.pdf", work, args), pdf)
     import trafilatura
     html = data.decode("utf-8", "replace")
+    if "gutenberg.org" in item["url"]:
+        book = gutenberg_book(html, item, work)
+        if book:
+            return book, None, None
     text = trafilatura.extract(html, url=item["url"], include_comments=False, include_tables=False, favor_precision=True)
     if not text or len(text) < 300:
         raise RuntimeError("Couldn’t find readable article text on that page (it may need a login or JavaScript).")
@@ -172,41 +233,87 @@ def process(ns, item, args, engine_args):
     work = Path(args.work) / item["id"]
     work.mkdir(parents=True, exist_ok=True)
     pdf = cover = None
-    if item["kind"] == "pdf":
-        update(ns, item, status="processing", detail="Reading the PDF")
+    update(ns, item, status="processing", detail="Reading it")
+    prepared = kv_get(ns, PREFIX + item["id"] + ".book") if item.get("bookId") else None
+    if prepared:  # started before, here or on another machine: carry on with the same chapters
+        (work / "book.json").write_bytes(prepared)
+        book = json.loads(prepared)
+    elif item["kind"] == "pdf":
         pdf = work / "source.pdf"
         pdf.write_bytes(kv_get(ns, PREFIX + item["id"] + ".pdf"))
         book, cover = pdf_book(pdf, item["name"], work, args)
     elif item["kind"] == "text":
-        update(ns, item, status="processing", detail="Reading the text")
         book, cover, pdf = text_book(item, work)
     else:
-        update(ns, item, status="processing", detail="Fetching the page")
         book, cover, pdf = url_book(item, work, args)
     if not book["sections"]:
         raise RuntimeError("No readable text found (scanned PDFs need OCR, which isn’t supported yet).")
-    book_id = slug(book["title"]) + "-" + item["id"][-4:]
+    book_id = item.get("bookId") or slug(book["title"]) + "-" + item["id"][-4:]
     n = len(book["sections"]) + (1 if book.get("notes") else 0)
-    update(ns, item, status="narrating", detail=f"Narrating · 0 of {n} ready", bookId=book_id, title=book["title"])
+    if not prepared:
+        kv_put(ns, PREFIX + item["id"] + ".book", (work / "book.json").read_bytes())
+        if pdf:  # publish these now, so another machine could finish without them
+            kv_put(ns, f"library/{book_id}/book.pdf", pdf.read_bytes(), "application/pdf")
+        if cover and cover.exists():
+            kv_put(ns, f"library/{book_id}/cover.jpg", cover.read_bytes(), "image/jpeg")
+    update(ns, item, status="narrating", detail=f"Narrating {n} part{'s' if n > 1 else ''}", bookId=book_id, title=book["title"])
+    for lock in (work / "audio").glob("*.lock"):
+        lock.unlink()
     cmd = [sys.executable, str(HERE / "run-book.py"), str(work / "book.json"), "--id", book_id, "--work", str(work / "audio")]
-    if cover and cover.exists():
-        cmd += ["--cover", str(cover)]
-    if pdf:
-        cmd += ["--pdf", str(pdf)]
     proc = subprocess.Popen(cmd + engine_args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    done = 0
-    for line in proc.stdout:
-        if line.startswith("DONE "):
-            done += 1
-            update(ns, item, detail=f"Narrating · {done} of {n} ready")
-    if proc.wait() != 0:
-        raise RuntimeError("Narration stopped with an error; see the generator log.")
+    if sys.platform == "darwin":  # don't let the Mac doze off halfway through a book
+        subprocess.Popen(["caffeinate", "-i", "-w", str(proc.pid)])
+    stop = threading.Event()
+
+    def still_here():
+        while not stop.wait(600):
+            try:
+                update(ns, item)
+            except Exception as e:
+                print("couldn't report:", e, flush=True)
+    threading.Thread(target=still_here, daemon=True).start()
+    try:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            if line.startswith("DONE "):
+                have = len([f for f in (work / "audio").glob("section-*.json")])
+                try:
+                    update(ns, item, detail=f"Narrating · {have} of {n} ready")
+                except Exception as e:
+                    print("couldn't report:", e, flush=True)
+        if proc.wait() != 0:
+            raise Retry("Narration stopped with an error; see the narrator log.")
+    finally:
+        stop.set()
+        if proc.poll() is None:
+            proc.terminate()
     # Finished: the book is in the library; the inbox entry is no longer needed.
     time.sleep(2)  # let the last progress write land before deleting the entry
-    kv_delete(ns, PREFIX + item["id"] + ".pdf")
-    kv_delete(ns, PREFIX + item["id"] + ".txt")
-    kv_delete(ns, PREFIX + item["id"] + ".json")
+    for ext in (".pdf", ".txt", ".book", ".json"):
+        kv_delete(ns, PREFIX + item["id"] + ext)
+    shutil.rmtree(work, ignore_errors=True)
     print(f"[{item['id']}] ready as {book_id}", flush=True)
+
+
+def waiting(ns, starting):
+    """What needs doing: new items, and ones whose narrator has stopped."""
+    now, out = time.time() * 1000, []
+    for k in kv_keys(ns, PREFIX):
+        if not k.endswith(".json"):
+            continue
+        i = json.loads(kv_get(ns, k) or b"{}")
+        if i.get("status") == "queued" or (i.get("status") in ("processing", "narrating") and (
+                now - i.get("updated", 0) > STALE or (starting and i.get("machine") == MACHINE))):
+            out.append(i)
+    return sorted(out, key=lambda i: i["created"])
+
+
+def bell():
+    """Changes when something is added. Cheap to ask, and it tells Jabber this narrator is on."""
+    req = urllib.request.Request(f"{API}/bell?machine={urllib.request.quote(MACHINE)}",
+                                 headers={"Authorization": f"Bearer {NARRATOR}", "User-Agent": APP_UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)["bell"]
 
 
 def main():
@@ -224,20 +331,47 @@ def main():
 
     global ns_global
     ns = ns_global = namespace()
-    print("watching the inbox…", flush=True)
+    print(f"watching the inbox on {MACHINE}…", flush=True)
+    starting, heard, looked, rang = True, None, 0, time.time()
+    if NARRATOR:  # keep saying "on" during a long book too
+        def ring():
+            while True:
+                time.sleep(600)
+                try:
+                    bell()
+                except Exception:
+                    pass
+        threading.Thread(target=ring, daemon=True).start()
     while True:
-        names = sorted(k for k in kv_keys(ns, PREFIX) if k.endswith(".json"))
-        items = [json.loads(kv_get(ns, k) or b"{}") for k in names]
-        queued = sorted((i for i in items if i.get("status") == "queued"), key=lambda i: i["created"])
-        for item in queued:
-            try:
-                process(ns, item, args, engine_args)
-            except Exception as e:  # report to the phone and keep going
-                update(ns, item, status="failed", detail=str(e)[:300])
+        try:
+            now = bell() if NARRATOR else None
+            # Listing the inbox is limited on Cloudflare's free plan, so only when something changed (or twice an hour).
+            # Its listing can lag a minute or more behind, so after a change look again every 45 s for five minutes.
+            if now != heard:
+                rang = time.time()
+            if not NARRATOR or now != heard or time.time() - looked > (45 if time.time() - rang < 300 else 1800):
+                items = waiting(ns, starting)
+                starting = False
+                for item in items:
+                    try:
+                        process(ns, item, args, engine_args)
+                    except (RuntimeError, subprocess.CalledProcessError) as e:  # can't be read: say so on the phone
+                        update(ns, item, status="failed", detail=str(e)[:300])
+                    except Exception as e:
+                        tries = item.get("tries", 0) + 1
+                        print(f"[{item['id']}] try {tries}: {e!r}", flush=True)
+                        if tries >= 4:
+                            update(ns, item, status="failed", tries=tries, detail=f"Tried {tries} times: {e}"[:300])
+                        else:
+                            update(ns, item, status="queued", tries=tries, detail="Trying again shortly")
+                            now = None
+                heard, looked = now, time.time()
+        except Exception as e:  # offline or just woken up: wait and look again
+            print("will look again:", repr(e), flush=True)
+            heard = None
         if args.once:
             break
         time.sleep(args.every)
-
 
 if __name__ == "__main__":
     main()

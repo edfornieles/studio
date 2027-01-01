@@ -80,11 +80,17 @@ python generator/run-book.py book.json ... --figures figures.json        # adds 
 Pages with sizeable pictures or very little text are rendered and described by Claude: a one-line cue that the narrator reads in place ("There's an image here: … Tap Describe if you'd like to hear more about it.") and a fuller description, generated as its own clip. In the player, **Describe this image** appears for 90 s after each cue, plays the description, then returns to the same point. Sections generated before figures existed are regenerated automatically on the next `--figures` run.
 
 ## Adding links and PDFs from the phone
-The **+** button in the Library takes a link (an article, or a link to a PDF) or an uploaded PDF (up to 24 MB). Items go into a private inbox (`/library/_inbox`, handled by the Worker) and show under **Being prepared**. A narrator machine turns them into books:
+The **+** button in the Library takes a link (an article, or a link to a PDF) or an uploaded PDF (up to 24 MB). Items go into a private inbox (`/library/_inbox`, handled by the Worker) and show under **Being prepared**. The narrator turns them into books. It runs on the owner's Mac (Apple silicon, macOS 14+), free, and starts at login:
 ```sh
-python generator/process-inbox.py --pdfjs-dir <folder with node_modules/pdfjs-dist>      # keeps watching
-python generator/process-inbox.py --pdfjs-dir ... --once --engine fish --fish-voice ...   # e.g. on the laptop
+curl -fsSL https://jabber.edfornieles.com/generator/install.sh | bash                    # install or update; asks for the Jabber key
+curl -fsSL https://jabber.edfornieles.com/generator/install.sh | bash -s -- --remove
 ```
+- It gets a key of its own (`narrator()` in `deploy/worker.js`) that opens the inbox and the audiobooks, never the diary, notes or settings. Everything is in `~/Library/Application Support/Jabber Narrator`, including `log.txt`.
+- Nothing waits silently: the Library says when the narrator is off. A job that stops halfway is picked up on restart, or by another narrator after 45 minutes, keeping finished sections.
+- It stays inside Cloudflare's free limits: it reads one small "bell" value every 30 s and only lists the inbox when that changes. Listings lag behind, so it looks again for five minutes.
+- `generator/requirements.txt` pins every package; a newer `tokenizers` breaks the voice.
+- By hand, with Cloudflare access: `python generator/process-inbox.py --pdfjs-dir <folder with node_modules/pdfjs-dist> [--once] [--engine fish ...]`.
+
 PDFs are split by their bookmarks, or into parts of about 15 minutes. Links are fetched and the article text extracted (trafilatura); pages that need a login or JavaScript fail with a message on the phone. Remove a book with `python generator/remove-book.py <id>`.
 
 ## Tests

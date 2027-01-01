@@ -17,17 +17,24 @@ NAME = "jabber"
 HOST = "jabber.edfornieles.com"
 API = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}"
 ROOT = Path(__file__).resolve().parent.parent
-INCLUDE = ["index.html", "ui.css", "manifest.webmanifest", "js/theme.js", "js/pdf.js", "js/extract.js", "lab", "listen", "journal"]
+INCLUDE = ["index.html", "ui.css", "manifest.webmanifest", "js/theme.js", "js/pdf.js", "js/extract.js", "generator", "lab", "listen", "journal"]
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "proxy-injected")
+# An installed narrator (generator/install.sh) has no Cloudflare access. It goes through the
+# Worker with its own key, which only opens the inbox and the audiobooks.
+NARRATOR = os.environ.get("JABBER_NARRATOR_KEY")
+if NARRATOR:
+    API, TOKEN = f"https://{HOST}/library/_narrator", NARRATOR
+UA = "JabberNarrator/1.0"
 
 
 def call(method, url, data=None, ctype="application/json"):
     req = urllib.request.Request(url, data=data, method=method)
     req.add_header("Authorization", f"Bearer {TOKEN}")
+    req.add_header("User-Agent", UA)
     if data is not None:
         req.add_header("Content-Type", ctype)
     try:
-        with urllib.request.urlopen(req) as r:
+        with urllib.request.urlopen(req, timeout=300) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
         return json.loads(e.read() or b"{}") | {"success": False, "status": e.code}
@@ -40,6 +47,8 @@ def must(res, what):
 
 
 def namespace():
+    if NARRATOR:
+        return "jabber"
     for ns in must(call("GET", f"{API}/storage/kv/namespaces?per_page=100"), "list KV"):
         if ns["title"] == f"{NAME}-files":
             return ns["id"]
@@ -51,11 +60,13 @@ def main():
     files = []
     for item in INCLUDE:
         p = ROOT / item
-        files += [p] if p.is_file() else [f for f in sorted(p.rglob("*")) if f.is_file()]
+        files += [p] if p.is_file() else [f for f in sorted(p.rglob("*")) if f.is_file() and "__pycache__" not in f.parts]
     for f in files:
         key = f.relative_to(ROOT).as_posix()
         must(call("PUT", f"{API}/storage/kv/namespaces/{ns}/values/{urllib.request.quote(key, safe='')}", f.read_bytes(), "application/octet-stream"), f"upload {key}")
         print("uploaded", key, f.stat().st_size)
+
+    must(call("PUT", f"{API}/storage/kv/namespaces/{ns}/values/generator%2Fdeploy.py", Path(__file__).read_bytes(), "application/octet-stream"), "upload deploy.py")  # the narrator uses its helpers
 
     meta = {"main_module": "worker.js", "compatibility_date": "2026-11-01",
             "bindings": [{"type": "kv_namespace", "name": "FILES", "namespace_id": ns}, {"type": "ai", "name": "AI"}],
