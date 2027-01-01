@@ -26,7 +26,7 @@ No build step. How the two pages talk is under "Journal" at the end of `index.ht
 - **Test me** asks about parts when they fall due (1, 3, 7, 16, 35, 90, 180 days).
 - **Journal**: only the diary. Talk or write; Claude answers. Entries are copied to the Diary document in paragraphs, never reworded. "Look back together" talks across all of it, and Claude still knows your notes.
 - The notes and test pages live in `journal/index.html` and open over the Library (`openOver` in `index.html`), so closing one uncovers whatever was there.
-- How Claude takes a turn (short, one point, no reflex questions) is `TURN_TAKING` in `deploy/worker.js`. It is used for every spoken conversation; change it there.
+- How Claude takes a turn (one point with room to unfold, about half a minute, no reflex questions) is `TURN_TAKING` in `deploy/worker.js`. It is used for every spoken conversation; change it there.
 
 ## Making audio (`generator/`)
 ```sh

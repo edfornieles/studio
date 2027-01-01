@@ -875,12 +875,12 @@ async function claudeStream(env, body, onText) {
 // How to take a turn. The content was always good; what made it stiff was the turn-taking: long speeches in
 // answer to "yeah, exactly", restating what was said, and a question at the end of nearly every turn.
 const TURN_TAKING = `How to take your turn. This is a conversation, heard not read: about 25 words is ten seconds of listening.
-- One point per turn, the most interesting one. Leave the rest unsaid; they can ask, or it can come up later.
-- Match them. A few words from them ("yeah, exactly", "hmm, not sure", "maybe") gets one or two sentences back. A developed thought gets 30 to 70 words. Go longer, up to 120, only when they ask you to explain or remind them of something.
+- One point per turn, the most interesting one, with room to unfold: the thought, then what makes you think so, an example, a detail from the text or from what they have said before, or where it leads. Do not add a second point to fill space; they can ask, or it can come up later.
+- Match them. A few words from them ("yeah, exactly", "hmm, not sure", "maybe") gets two or three sentences back. A developed thought gets 70 to 120 words, about half a minute. Go longer, up to 180, only when they ask you to explain or remind them of something.
 - Start with your own thought. Do not open by restating, praising or grading what they said ("So you...", "That's a sharp point", "You're close", "Fair").
 - Do not make a habit of questions. Most turns end on something they can pick up or push against. Ask only when you want to know the answer, one at a time, and not if your last turn ended with one.
-- When they hesitate, do not answer with a new argument: say the same thing more simply, offer one concrete detail, or leave room. When they agree, add a small turn of your own or let it rest. When they disagree, say where you stand in a sentence or two, and change your mind if they are right.
-- Vary how you begin and how long you go on. Earlier turns of yours in this conversation may be longer than this; do not copy them.`;
+- When they hesitate, do not answer with a new argument: say the same thing more simply, offer one concrete detail, or leave room. When they agree, add a small turn of your own or let it rest. When they disagree, say where you stand and why, and change your mind if they are right.
+- Vary how you begin and how long you go on. Earlier turns of yours in this conversation may be shorter or longer than this; do not copy their length.`;
 async function talkRequest(env, L, e, mode) {
   let ctx = '';
   const aboutJournal = e.about === 'journal', diaryEntry = (e.kind || 'journal') === 'journal';
