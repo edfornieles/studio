@@ -581,7 +581,9 @@ function texts() {
     if (!t) all.set(key, t = { key, title, author: author || '', ids: [], book: null, own: null, added: 0, notes: [], cards: [] });
     t.author ||= author || ''; return t;
   };
-  for (const b of books) { const t = at(b.title, b.author); t.book = b; t.ids.push('book:' + b.id); t.added = b.added || Date.now(); }
+  // The same text added twice is one text: the copy that's open, or the one you played last.
+  const rank = b => b.id === book?.id ? Infinity : prog(b.id).pos?.at || 0;
+  for (const b of books) { const t = at(b.title, b.author); if (!t.book || rank(b) >= rank(t.book)) t.book = b; t.ids.push('book:' + b.id); t.added = Math.max(t.added, b.added || Date.now()); }
   for (const s of shelf.own) { const t = at(s.title, s.author); t.ids.push(s.id); t.added ||= s.created || 0; if (!t.own || (s.chars || 0) > (t.own.chars || 0)) t.own = s; }
   for (const n of shelf.notes) { const s = n.source, t = at(s?.title || 'Other notes', s?.author); if (s && !t.ids.includes(s.id)) t.ids.push(s.id); t.notes.push(n); t.cards.push(...shelf.cards.filter(c => c.entry === n.id)); }
   return [...all.values()];
@@ -1517,7 +1519,7 @@ $('journalTab').onclick = () => showTab('journal');
 // Notes from the player: the text's chapters, or straight to one (a chapter just finished or summarised).
 function openNotes(i) {
   if (!book) return;
-  const t = textBy(x => x.book?.id === book.id);
+  const t = textBy(x => x.ids.includes('book:' + book.id));
   if (i === undefined || single(t)) openNotesOf(t, { from: 'player' }); else openNotesOn(t, m.sections[i].title);
 }
 $('noteBtn').onclick = () => openNotes();

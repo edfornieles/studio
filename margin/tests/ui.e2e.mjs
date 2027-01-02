@@ -12,8 +12,9 @@ const shots = process.env.SHOTS;
 const now = Date.now(), iso = d => new Date(now - d * 864e5).toISOString();
 const essay = { id: 'essay', title: 'On Lanterns', author: 'A. Writer', sections: 1, ready: 1 };
 const other = { id: 'book', title: 'A Longer Book', author: 'B. Author', sections: 2, ready: 2 };
+const twin = { ...essay, id: 'twin' }; // the same text, added twice
 const sec = (id, title) => ({ id, title, file: id + '.mp3', duration: 1800, sentences: [{ text: 'It begins here.', start: 0, end: 4 }] });
-const manifests = { essay: { ...essay, sections: [sec('s1', 'On Lanterns')] }, book: { ...other, sections: [sec('s1', 'One'), sec('s2', 'Two')] } };
+const manifests = { twin: { ...twin, sections: [sec('s1', 'On Lanterns')] }, essay: { ...essay, sections: [sec('s1', 'On Lanterns')] }, book: { ...other, sections: [sec('s1', 'One'), sec('s2', 'Two')] } };
 const src = { id: 'book:essay', title: essay.title, author: essay.author, book: 'essay' };
 const long = { id: 'own1', title: 'A Longer Book', author: 'B. Author' };
 const own = [{ ...long, chars: 9000, created: now - 9e8, chapters: [{ title: 'One', section: 'I' }, { title: 'Two', section: 'I' }, { title: 'Three', section: 'II' }] }, { id: 'own2', title: 'On Paper', author: 'C. Reader', chars: 0, created: now - 8e8 }];
@@ -30,8 +31,8 @@ const states = {}; // one journal per run, by access key
 const index = entries => Object.values(entries).map(e => ({ id: e.id, kind: e.kind, source: e.source || null, date: e.date, title: e.title, preview: e.parts ? e.parts.map(p => p.title).join(' · ') : e.turns[0].text.slice(0, 90), parts: (e.parts || []).length, updated: e.updated }));
 function api(key, path, body, query) {
   const { entries, sent } = states[key] ||= { entries: makeEntries(), sent: [] };
-  if (path === '/library/index.json') return { books: [essay, other] };
-  let m = path.match(/^\/library\/(essay|book)\/manifest\.json$/); if (m) return manifests[m[1]];
+  if (path === '/library/index.json') return { books: [essay, other, twin] };
+  let m = path.match(/^\/library\/(essay|twin|book)\/manifest\.json$/); if (m) return manifests[m[1]];
   if (path === '/library/_inbox') return { items: [] };
   if (path.startsWith('/library/_progress')) return {};
   if (path.startsWith('/library/_ai/summaries')) return {};
@@ -218,6 +219,13 @@ async function run(name, viewport, colorScheme) {
     await page.click('#rsize'); await page.evaluate(() => loadPage({ i: 2 })); await page.waitForSelector('text=arrive once it has been narrated'); await page.keyboard.press('Escape'); await settle(); assert.equal(await top(), 'tpage');
     await page.click('#tclose'); await settle();
     await page.click('.title-card:has-text("On Lanterns") .go'); await settle(); await page.click('#readBtn'); await settle(); assert.equal(await top(), 'reader'); await page.click('#rclose'); await settle(); assert.equal(await top(), 'player'); await page.click('#close'); await settle();
+  });
+  await step('a text added twice: Read and Notes work from either copy', async () => {
+    for (const id of ['essay', 'twin']) {
+      await page.evaluate(x => openBook(x, { show: true }), id); await settle();
+      await page.click('#readBtn'); await settle(); assert.equal(await top(), 'reader', id); await page.click('#rclose'); await settle();
+      await page.click('#noteBtn'); await settle(); assert.equal(await top(), 'journal', id); await j.click('#close'); await page.waitForTimeout(700); await page.click('#close'); await settle();
+    }
   });
   await step('Test me opens over the Library and closes back to it', async () => {
     await page.click('#testAll'); await j.waitForSelector('text=2 to recall today'); await settle(); await shot('11-test');

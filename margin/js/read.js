@@ -264,7 +264,8 @@ let placeTimer = 0;
 $('rscroll').addEventListener('scroll', () => { clearTimeout(placeTimer); placeTimer = setTimeout(() => { if ($('reader').classList.contains('open')) keepPlace(); }, 600); }, { passive: true });
 // From the player: the chapter and sentence you're listening to.
 $('readBtn').onclick = () => {
-  const t = textBy(x => x.book?.id === book?.id); if (!t) return;
-  const s = m.sections[idx], own = t.own?.chars, line = sentences.find(x => audio.currentTime < x.end + 0.3);
-  pause(); openReader(t, own || sectionsOf(t).length > 1 ? s.title : '', audio.currentTime > 5 ? line?.text : '');
+  const t = book && textBy(x => x.ids.includes('book:' + book.id)); if (!t) return;
+  const s = m.sections[idx], own = t.own?.chars, at = audio.currentTime;
+  const line = at > 5 && at < (audio.duration || s.duration) - 5 && sentences.find(x => at < x.end + 0.3); // once finished, it opens where you left the page
+  pause(); openReader(t, own || sectionsOf(t).length > 1 ? s.title : '', line?.text);
 };
