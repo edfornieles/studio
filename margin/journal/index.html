@@ -409,7 +409,7 @@ async function forEssay(text) {
   $('esBit').value = text;
   $('sheetBody').querySelectorAll('[data-to]').forEach(b => b.onclick = async () => {
     b.disabled = true;
-    try { await post('/plans/' + b.dataset.to, { text: $('esBit').value, from: src ? 'on ' + [src.title, src.part].filter(Boolean).join(', ') : '', mine: true }); $('sheetBody').innerHTML = '<h2>It’s in there</h2><p class="sub">Under “To place”, until you decide where it goes.</p>'; }
+    try { await post('/plans/' + b.dataset.to, { text: $('esBit').value, from: src ? 'on ' + [src.title, src.part].filter(Boolean).join(', ') : entry ? 'Journal, ' + day(entry.date) : '', mine: true }); $('sheetBody').innerHTML = '<h2>It’s in there</h2><p class="sub">Under “To place”, until you decide where it goes.</p>'; }
     catch (x) { b.disabled = false; $('esErr').textContent = x.message; }
   });
 }
@@ -554,7 +554,7 @@ function renderEntry() {
     const audio = (t.audio || []).length;
     const norm = x => String(x).replace(/\s+/g, ' ').trim();
     const shown = t.paras?.list && norm(t.paras.list.join(' ')) === norm(t.text) ? t.paras.list.join('\n\n') : t.text; // paragraphs, same words
-    html += `<div class="msg-me">${esc(shown || (audio ? '(no words heard)' : ''))}<div class="acts">${audio ? `<button data-play="${i}">${playing === i ? I.pause : I.play}${playing === i ? 'Pause' : 'Listen'}</button>` : ''}<button data-edit="${i}">Fix text</button>${notes && !e?.source?.writing ? `<button data-essay="${i}">Use in an essay</button>` : ''}</div></div>`;
+    html += `<div class="msg-me">${esc(shown || (audio ? '(no words heard)' : ''))}<div class="acts">${audio ? `<button data-play="${i}">${playing === i ? I.pause : I.play}${playing === i ? 'Pause' : 'Listen'}</button>` : ''}<button data-edit="${i}">Fix text</button>${e && !e.source?.writing ? `<button data-essay="${i}">Use in an essay</button>` : ''}</div></div>`;
   });
   if (busy) html += `<div class="typing">${esc(busy)}</div>`;
   else if (e && !notes && turns.some(t => t.role === 'claude')) html += `<button class="contvoice" id="contvoice">${I.wave}<span>Talk it through out loud</span></button>`;

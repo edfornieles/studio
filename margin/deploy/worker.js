@@ -735,6 +735,42 @@ const UNPLACED = 'To place';
 const cleanPlan = p => ({ idea: String(p?.idea || '').slice(0, 6000), sections: (Array.isArray(p?.sections) ? p.sections : []).slice(0, 30).map(s => ({ title: String(s.title || '').trim().slice(0, 200), ...(s.note ? { note: String(s.note).slice(0, 2000) } : {}),
   pieces: (s.pieces || []).slice(0, 200).map(x => ({ id: /^[a-z0-9]+$/.test(x.id || '') ? x.id : newId(), text: String(x.text || '').trim().slice(0, 6000), from: String(x.from || '').slice(0, 300), ...(x.why ? { why: String(x.why).slice(0, 1000) } : {}), ...(x.mine ? { mine: true } : {}) })).filter(x => x.text) })).filter(s => s.title) });
 const planText = p => `The idea, as they put it:\n${p.idea || '(not written down yet)'}\n\n` + p.sections.map(s => `## ${s.title}${s.note ? '\n' + s.note : ''}\n` + s.pieces.map(x => `- ${x.mine ? 'THEIR OWN WORDS' : 'QUOTE'}${x.from ? ` (${x.from})` : ''}: ${x.text}${x.why ? `\n  Why it is here: ${x.why}` : ''}`).join('\n')).join('\n\n');
+async function addPiece(env, L, id, x) { // one more piece, to be placed later
+  const k = planKey(L, id), p = cleanPlan(await env.FILES.get(k, 'json'));
+  let s = p.sections.find(s => s.title === UNPLACED); if (!s) p.sections.push(s = { title: UNPLACED, pieces: [] });
+  s.pieces.push({ text: x.text, from: x.from, mine: !!x.mine });
+  const out = cleanPlan(p); await env.FILES.put(k, JSON.stringify(out)); return out;
+}
+// "Add that to my essay", said in any conversation. Returns what Claude should know about it before replying.
+const SEND_SCHEMA = { type: 'object', additionalProperties: false, required: ['send', 'essay', 'whose', 'text'], properties: {
+  send: { type: 'boolean', description: 'true only if their last turn asks for an idea to be saved to, added to or used in an essay they are writing. A short "save that" or "keep that" counts, even without the word essay. Merely mentioning an essay, or discussing one they read, is false.' },
+  essay: { type: 'string', description: 'The id of the essay meant. If several exist and it is unclear which, empty.' },
+  whose: { type: 'string', enum: ['them', 'ai'], description: 'Who said the idea they want kept. Usually them.' },
+  text: { type: 'string', description: 'The idea, copied word for word from the conversation: one continuous passage, whole sentences, enough to make sense alone, without the request to save it. Never reworded.' } } };
+async function toEssay(env, L, e) {
+  const said = e.turns.at(-1)?.text || '', own = (await ownSources(env, L)).filter(s => s.writing);
+  if (!own.length) return /\bessay/i.test(said) ? 'They have not started an essay in Jabber yet, so nothing can be saved to one. If they ask, they start one in the Library with + and "Start an essay".' : '';
+  const names = own.map(s => `"${s.title}"`).join(', ');
+  const how = `They are writing: ${names}. An idea is saved to an essay only when this note says it has been. Nothing has been saved this turn, so never say or imply that it has. If they want something saved, they can say "save that" or "add that to my essay". Don't bring this up unless they ask.`;
+  const named = /\bessays?\b|\bmy (writing|piece)\b/i.test(said) || own.some(s => said.toLowerCase().includes(s.title.toLowerCase()));
+  const bare = said.split(/\s+/).length <= 14 && /\b(save|keep|add|note|store|record|write) (that|this|it)\b/i.test(said); // "can you save that?"
+  if (!bare && (!named || !/\b(add|save|send|put|use|keep|note|include|stick|pop|goes?|belongs?|remember|store|record|for (my|the|that))\b/i.test(said))) return how;
+  try {
+    const recent = e.turns.slice(-7);
+    const g = JSON.parse(textOf(await claude(env, { model: FAST_MODEL, max_tokens: 1500, output_config: { effort: 'low', ...jsonOut(SEND_SCHEMA) },
+      system: 'Someone is talking out loud (a speech transcript, so forgive slips) and may be asking for an idea to be kept for an essay they are writing. Work out whether they are, and which words to keep.',
+      messages: [{ role: 'user', content: `Essays they are writing:\n${own.map(s => `${s.id}: ${s.title}`).join('\n')}\n\nThe conversation:\n${recent.map(t => (t.role === 'claude' ? 'AI: ' : 'Them: ') + t.text).join('\n\n')}` }] })));
+    if (!g.send) return how;
+    const to = own.find(s => s.id === g.essay) || (own.length === 1 ? own[0] : null);
+    if (!to) return `They want an idea kept for an essay, but it isn't clear which. Nothing is saved yet. Ask which one: ${names}.`;
+    // Only words that were really said are kept.
+    const flat = x => x.replace(/\s+/g, ' ').trim(), want = flat(g.text), mine = g.whose !== 'ai';
+    if (!want || !recent.some(t => (t.role === 'claude') !== mine && flat(t.text).includes(want))) return 'They asked for an idea to be kept for an essay, but it was not clear which words. Nothing is saved. Ask them to say the idea again in a sentence, and add "put that in my essay".';
+    const about = e.source ? 'talking about ' + [e.source.title, e.source.part].filter(Boolean).join(', ') : (e.kind || 'journal') === 'journal' ? 'Journal, ' + e.date.slice(0, 10) : 'a conversation, ' + new Date().toISOString().slice(0, 10);
+    await addPiece(env, L, to.id, { text: want, from: mine ? about : 'Claude, ' + about, mine });
+    return `You have this moment added an idea to their essay "${to.title}", because they just asked. It was not there before. The idea: "${want}". Confirm it in one short sentence that makes clear which idea it was ("That's in now: ..."), then carry on with the conversation if there is something to add.`;
+  } catch { return 'They asked for an idea to be kept for an essay, but saving it failed. Tell them it is not saved and to try again.'; }
+}
 async function sourceContext(env, L, source, limit = 150000) {
   if (!source) return '';
   if (source.writing) { const p = await env.FILES.get(planKey(L, source.id), 'json'); return p ? `The plan and the pieces collected for it:\n${planText(p)}` : ''; }
@@ -915,6 +951,7 @@ async function talkRequest(env, L, e, mode) {
     const [rec, refs] = await Promise.all([e.source || aboutJournal || diaryEntry ? '' : diaryRecent(env, L).catch(() => ''), diaryRefs(env, L, lastSaid, aboutJournal ? 6 : e.source ? 2 : 3, aboutJournal ? 0.5 : e.source ? 0.62 : 0.55, aboutJournal ? 6 : e.source ? 0 : 3, (e.diaryKeep ||= [])).catch(() => '')]);
     diary = [rec && `Their latest diary entries (a Google Doc they also write in by hand):\n${rec}`, refs && `Older diary entries that relate to what they just said:\n${refs}`].filter(Boolean).join('\n\n');
   }
+  const essays = mode === 'test' ? '' : await toEssay(env, L, e).catch(() => '');
   const msgs = [];
   for (const t of e.turns) { const role = t.role === 'claude' ? 'assistant' : 'user'; if (msgs.length && msgs.at(-1).role === role) msgs.at(-1).content += '\n\n' + (t.text || ''); else msgs.push({ role, content: t.text || '(silence)' }); }
   if (!msgs.length || msgs[0].role !== 'user') msgs.unshift({ role: 'user', content: '(starts talking)' });
@@ -931,6 +968,7 @@ ${mode === 'test' ? '' : TURN_TAKING + '\n\n'}When they answer a recall question
 
 Keep clear what you think versus what the source says, but don't police their memory.` },
       { type: 'text', text: ctx.slice(0, 200000), cache_control: { type: 'ephemeral' } },
+      ...(essays ? [{ type: 'text', text: essays }] : []),
       ...(diary ? [{ type: 'text', text: `From their own diary, for context. It is private: bring something up only when it genuinely bears on the conversation (for example a book idea that touches their life), mention when they wrote it, and never raise sensitive details they haven't brought up themselves.\n\n${diary.slice(0, 20000)}` }] : []),
     ],
     messages: msgs,
@@ -1076,10 +1114,9 @@ async function journal(req, env, path, L, url, ctx) {
       else if (req.method === 'POST') { // one more piece, to be placed later
         const x = await req.json().catch(() => ({}));
         if (!String(x.text || '').trim()) return json({ error: 'Nothing to add.' }, 400);
-        let s = p.sections.find(s => s.title === UNPLACED); if (!s) p.sections.push(s = { title: UNPLACED, pieces: [] });
-        s.pieces.push({ text: x.text, from: x.from, mine: !!x.mine }); p = cleanPlan(p);
+        return json(await addPiece(env, L, parts[1], x));
       }
-      if (req.method !== 'GET') await env.FILES.put(k, JSON.stringify(p));
+      if (req.method === 'PUT') await env.FILES.put(k, JSON.stringify(p));
       return json(p);
     }
     if (parts[0] === 'walks' && req.method === 'GET') return json(await getWalks(env, L));

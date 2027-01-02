@@ -196,7 +196,7 @@ async function run(name, viewport, colorScheme) {
     await j.click('#vend'); await page.waitForTimeout(700); assert.equal(await top(), 'home');
   });
   await step('diary entry and look-back voice screen open in the Journal tab', async () => {
-    await page.click('#journalTab'); await settle(); assert.ok(await j.isVisible('#talk')); await j.click('.rows [data-id=j0]'); await settle(); await shot('12-entry'); assert.equal(await page.isVisible('#mini'), false); await j.click('#close'); await settle();
+    await page.click('#journalTab'); await settle(); assert.ok(await j.isVisible('#talk')); await j.click('.rows [data-id=j0]'); await settle(); await shot('12-entry'); await j.click('[data-essay]'); await j.waitForSelector('[data-to]'); await j.click('[data-to]'); await j.waitForSelector('text=It’s in there'); await j.evaluate(() => closeSheet()); await settle(); assert.equal(await page.isVisible('#mini'), false); await j.click('#close'); await settle();
     assert.equal(await journalOpen(), true); assert.ok(await page.isVisible('#mini'));
     await j.evaluate(() => openVoice('talk', null, 'your journal', { about: 'journal', greeting: 'You left the coat out of it.' })); await settle(); await shot('13-voice'); await j.click('#vend'); await settle(); assert.ok(await page.isVisible('#mini'));
   });
