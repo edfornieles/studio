@@ -43,14 +43,24 @@ function api(key, path, body) {
   if (path === '/library/_journal/letter') return { latest: { week: '2026-12-27', text: 'Dear you.\n\nA week.' }, due: '2026-12-27' };
   m = path.match(/^\/library\/_journal\/e\/(\w+)(?:\/(\w+))?$/);
   if (m && !m[2]) return entries[m[1]];
+  if (m?.[2] === 'text') return entries.n9 = { id: 'n9', kind: 'notes', source: { ...long, part: 'Two' }, date: iso(0), updated: Date.now(), title: 'Two', keepers: [], turns: [{ role: 'me', text: body.text, audio: [] }] };
+  if (m?.[2] === 'reply') { entries.n9.turns.push({ role: 'claude', text: 'What did the second one change?' }); return entries.n9; }
+  if (m?.[2] === 'parts') return new Promise(r => setTimeout(() => { entries.n9.parts = entries.n2.parts; entries.n9.partsAt = 1; r(entries.n9); }, 1500)); // sorting takes a while
   if (m?.[2] === 'greet') return { text: 'You left the coat out of it.', at: now };
   if (m?.[2] === 'say') { sent.push(body); const e = entries.t1; if (body.greeting) e.turns.push({ role: 'claude', text: body.greeting }); e.turns.push({ role: 'me', text: body.text }, { role: 'claude', text: 'The coat is the whole point.' }); e.updated = Date.now(); return { say: '', entry: e }; }
 }
+const spoken = {};
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x'), path = decodeURIComponent(url.pathname);
   let body = ''; for await (const c of req) body += c;
-  const data = api(url.searchParams.get('key'), path, body && JSON.parse(body));
+  if (path === '/library/_journal/tts') { // half a second of sound; the streamed one never ends, as can happen on the phone
+    const n = 4000, w = Buffer.alloc(44 + n * 2); w.write('RIFF', 0); w.writeUInt32LE(36 + n * 2, 4); w.write('WAVEfmt ', 8); w.writeUInt32LE(16, 16); w.writeUInt16LE(1, 20); w.writeUInt16LE(1, 22); w.writeUInt32LE(8000, 24); w.writeUInt32LE(16000, 28); w.writeUInt16LE(2, 32); w.writeUInt16LE(16, 34); w.write('data', 36); w.writeUInt32LE(n * 2, 40);
+    res.setHeader('content-type', 'audio/wav');
+    if (req.method === 'POST') { (spoken[url.searchParams.get('key')] ||= []).push(JSON.parse(body).text); return res.end(w); }
+    w.writeUInt32LE(8e6, 40); return void res.write(w);
+  }
+  const data = await api(url.searchParams.get('key'), path, body && JSON.parse(body));
   if (data) { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(data)); }
   try { const f = path.endsWith('/') ? path + 'index.html' : path; const b = await readFile(new URL('.' + f, root)); res.setHeader('content-type', types[f.split('.').pop()] || 'application/octet-stream'); res.end(b); }
   catch { res.statusCode = 404; res.end(); }
@@ -140,6 +150,17 @@ async function run(name, viewport, colorScheme) {
     await page.click('#noteBtn'); await settle(); assert.equal(await top(), 'tpage'); assert.match(await page.textContent('#nowNotes'), /Two/); await shot('9-from-player');
     await page.click('#tclose'); await page.waitForTimeout(700); assert.equal(await top(), 'player'); await page.click('#close'); await settle(); assert.equal(await top(), 'home');
   });
+  await step('straight after making notes you can talk them over, even while they are being sorted', async () => {
+    await page.click('.title-card:has-text("A Longer Book") .tnotes'); await settle(); await page.click('#tbody .rows button:has-text("Two")'); await settle();
+    await j.fill('#input', 'The second chapter turns it all around. '.repeat(8)); await j.click('#send');
+    await j.waitForSelector('text=Sorting your notes into parts'); assert.ok(await j.isVisible('#notesTalk')); await shot('15-fresh-notes');
+    await j.evaluate(() => { window.listen0 = listen; listen = () => {}; }); // no microphone here
+    await j.click('#notesTalk'); await settle(); assert.match(await j.textContent('#vlast'), /What did the second one change/);
+    assert.deepEqual(await j.evaluate(() => [V.mode, V.source, V.part, V.from]), ['talk', 'own1', 'Two', 'n9']);
+    await j.evaluate(() => { listen = listen0; }); await j.click('#vend'); await settle(); assert.ok(await j.isVisible('#notesTalk'));
+    await j.evaluate(() => { talkLoaded = false; talk = null; greeting = null; }); await j.click('[data-etab=talk]'); await j.waitForSelector('#tAloud');
+    await j.click('#close'); await page.waitForTimeout(700); await page.click('#tclose'); await settle();
+  });
   await step('a paper book: add it, note a chapter by name', async () => {
     await page.click('#addBtn'); await settle(); await page.click('#paperGo'); await page.fill('#pTitle', 'Outline'); await page.fill('#pAuthor', 'D. Writer'); await page.click('#pGo'); await settle();
     assert.equal(await page.textContent('#tbody h1'), 'Outline'); await shot('10-paper');
@@ -166,6 +187,19 @@ async function run(name, viewport, colorScheme) {
       await j.click('#vend'); await settle();
     }
     await page.setViewportSize(size);
+  });
+  await step('a reply is spoken to the end, even when a sentence sticks or the phone pauses it', async () => {
+    const out = await j.evaluate(async () => {
+      const l0 = listen, open = $('voice').classList.contains('open'); let over = false, pauses = 0; listen = () => { over = true; };
+      $('voice').classList.add('open'); V.log = []; V.unlocked = true;
+      const played = []; voiceOut.addEventListener('play', () => { played.push(voiceOut.src.startsWith('blob:') ? 'made' : 'stream'); });
+      const q = speakQueue(); ['One sentence that is streamed first.', 'Two.', 'Three is paused.', 'Four.'].forEach(t => q.add(t)); q.end();
+      const t0 = Date.now(); while (!over && Date.now() - t0 < 20000) { await new Promise(r => setTimeout(r, 50)); if (!pauses && played.length >= 4 && voiceOut.currentTime > .1) { pauses++; voiceOut.pause(); } }
+      const log = V.log.map(x => x[1] + ' ' + x[2]); listen = l0; stopSpeaking(); V.state = 'idle'; if (!open) $('voice').classList.remove('open');
+      return { over, played, log, ms: Date.now() - t0 };
+    });
+    console.log('    ', JSON.stringify(out)); assert.ok(out.over); assert.ok(out.log.some(x => x.startsWith('voice-stuck'))); assert.ok(out.log.includes('voice-end ') || out.played.length >= 4);
+    assert.deepEqual(spoken[name].filter(t => /^(Two|Three|Four)/.test(t)), ['Two.', 'Three is paused.', 'Four.']);
   });
   await step('no script errors', async () => assert.deepEqual(errors, []));
   await page.close();

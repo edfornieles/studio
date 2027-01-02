@@ -1343,6 +1343,10 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
     if (action === 'parts' && req.method === 'POST') {
       const { instruction = '' } = await req.json().catch(() => ({}));
       const e = await makeParts(env, L, await loadEntry(env, L, id), String(instruction).slice(0, 1000));
+      // Sorting takes a while: keep anything a conversation added to the notes meanwhile.
+      const now = await loadEntry(env, L, id);
+      if ((now.partsAt || 0) > (e.partsAt || 0)) return json(now);
+      if (now.turns.length > e.turns.length) e.turns = now.turns;
       await saveEntry(env, L, e); await syncCards(env, L, e);
       return json(e);
     }

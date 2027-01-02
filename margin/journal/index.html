@@ -470,8 +470,15 @@ function renderTalk() {
   if (talkBusy || !talkLoaded || greeting === null) html += `<div class="typing">${esc(talkBusy || (talkLoaded ? 'Thinking of where to pick up…' : 'Opening…'))}</div>`;
   if (talkLoaded && !talkBusy) html += `<div class="kacts"><button class="keep" id="tAloud">Talk out loud</button>${parts.length ? '<button id="tTest">Test me</button>' : ''}</div>`;
   box.innerHTML = html;
-  if ($('tAloud')) $('tAloud').onclick = () => openVoice('talk', entry.source.id, srcName(entry.source), { talkId: talk?.id, greeting: greeting || '', last: talk?.turns?.at(-1)?.role === 'claude' ? talk.turns.at(-1).text : '', from: entry.id, part: entry.source.part, start: true });
+  if ($('tAloud')) $('tAloud').onclick = () => talkAloud();
   if ($('tTest')) $('tTest').onclick = () => openVoice('test', entry.source.id, srcName(entry.source), { entryOnly: entry.id, from: entry.id, start: true });
+}
+// Talk about these notes out loud, carrying on any earlier conversation. Straight after making the
+// notes, Claude's answer to them is the opening line.
+function talkAloud() {
+  const e = entry, tid = talk?.id || index.find(x => x.kind === 'talk' && x.source?.id === e.source.id && (x.source.part || '') === (e.source.part || ''))?.id;
+  const open = talkLoaded ? greeting || '' : e.turns.at(-1)?.role === 'claude' ? e.turns.at(-1).text : '';
+  openVoice('talk', e.source.id, srcName(e.source), { talkId: tid, greeting: open, last: talk?.turns?.at(-1)?.role === 'claude' ? talk.turns.at(-1).text : '', from: e.id, part: e.source.part, start: true });
 }
 async function sayTyped(text) {
   const e = entry, id = talk?.id || 'new';
@@ -484,7 +491,7 @@ async function sayTyped(text) {
   catch (x) { lastErr = { message: x.message }; }
   talkBusy = ''; renderEntry(); scrollDown();
 }
-document.querySelectorAll('[data-etab]').forEach(b => b.onclick = () => { etab = b.dataset.etab; renderEntry(); etab === 'talk' ? toEnd() : ($('scroller').scrollTop = 0); });
+document.querySelectorAll('[data-etab]').forEach(b => b.onclick = () => { etab = b.dataset.etab; renderEntry(); if (etab === 'talk' && !talkLoaded) loadTalk(); etab === 'talk' ? toEnd() : ($('scroller').scrollTop = 0); });
 function closeEntry() {
   if (rec) cancelRecording();
   $('player').pause();
@@ -531,7 +538,9 @@ function renderEntry() {
   });
   if (busy) html += `<div class="typing">${esc(busy)}</div>`;
   else if (e && !notes && turns.some(t => t.role === 'claude')) html += `<button class="contvoice" id="contvoice">${I.wave}<span>Talk it through out loud</span></button>`;
+  if (notes && e?.source && e.id !== 'new' && !rec && editing < 0 && turns.at(-1)?.role === 'claude') html += `<button class="contvoice" id="notesTalk">${I.wave}<span>Talk it over with Claude</span></button>`; // even while the parts are being sorted
   $('thread').innerHTML = html;
+  if ($('notesTalk')) $('notesTalk').onclick = () => { unlockAudio(); talkAloud(); };
   if ($('draftTalk')) $('draftTalk').onclick = () => { unlockAudio(); openVoice('talk', draft.source, draft.title || '', { part: draft.part || '', start: true, toNotes: true }); };
   if ($('contvoice')) $('contvoice').onclick = () => { unlockAudio(); openVoice('talk', null, '', { talkId: entry.id, from: entry.id, diaryEntry: true, start: true }); };
   $('status').innerHTML = lastErr ? `<p class="err">${esc(lastErr.message)}${lastErr.retry ? ' · <button id="retry">Try again</button>' : ''}</p>` : (e?.lastError ? `<p class="err">${esc(e.lastError)}</p>` : '');
@@ -1101,42 +1110,76 @@ async function onHeard(l) {
     q.end();
   } catch (x) { vlog('error', x.message); stopSpeaking(); V.state = 'idle'; V.said = x.message === 'private' ? 'Your key isn’t valid here.' : 'Something went wrong: ' + x.message; renderVoice(); }
 }
+// Plays one piece of speech to its end. The iPhone sometimes pauses the sound, or never says that a piece
+// has ended, so this watches that it keeps moving: a nudge first, then give up on this piece.
+// Gives back how far it got in seconds if it stuck, or null if it finished.
+function playOut(src, token, from = 0) {
+  voiceOut.src = src;
+  voiceOut.preservesPitch = voiceOut.webkitPreservesPitch = true;
+  voiceOut.defaultPlaybackRate = voiceOut.playbackRate = vrate();
+  return new Promise((res, rej) => {
+    let at = -1, moved = Date.now(), nudged = false;
+    const done = f => x => { if (V.sayToken !== token) return; clearInterval(watch); voiceOut.onended = voiceOut.onerror = voiceOut.onloadedmetadata = null; f(x); };
+    const finish = done(res), fail = done(rej);
+    const watch = setInterval(() => {
+      if (V.sayToken !== token) return clearInterval(watch);
+      const t = voiceOut.currentTime, now = Date.now();
+      if (t !== at) { at = t; moved = now; nudged = false; return; }
+      const still = now - moved, patience = t > from ? 1200 : 5000; // loading may take a moment
+      if (still > patience && !nudged) { nudged = true; vlog('voice-stuck', `${t.toFixed(1)}s ${voiceOut.paused ? 'paused' : 'playing'} ready${voiceOut.readyState}`); voiceOut.play().catch(() => {}); }
+      else if (still > patience + 1200) { voiceOut.pause(); finish(t); }
+    }, 250);
+    voiceOut.onended = () => finish(null);
+    voiceOut.onerror = () => fail(voiceOut.error || new Error('audio'));
+    if (from) voiceOut.onloadedmetadata = () => { voiceOut.currentTime = from; };
+    voiceOut.play().catch(x => { if (x?.name !== 'AbortError') fail(x); }); // an aborted start is left to the watcher
+  });
+}
+// The phone's own voice, for when ours can't play. It may never say it has ended either.
+const phoneVoice = (text, token) => new Promise(res => {
+  if (!window.speechSynthesis || V.sayToken !== token) return res();
+  const u = new SpeechSynthesisUtterance(text), t = setTimeout(res, 4000 + text.length * 110);
+  u.rate = Math.min(1.5, vrate()); u.voice = speechSynthesis.getVoices().find(v => /en-GB/.test(v.lang)) || null;
+  u.onend = u.onerror = () => { clearTimeout(t); res(); };
+  speechSynthesis.speak(u);
+});
+// Speaks one sentence: streamed if it isn't made yet; if that sticks or fails, the rest of it from a complete file.
+async function speakOne(it, token) {
+  const b = it.made && await Promise.race([it.made, new Promise(r => setTimeout(r, 2500))]);
+  if (V.sayToken !== token) return;
+  if (V.state !== 'speaking') { V.state = 'speaking'; renderVoice(); vlog('voice-start', b ? 'made' : 'stream'); }
+  let from = 0;
+  try {
+    const got = await playOut(b ? URL.createObjectURL(b) : withKey(`${API}/tts?text=${encodeURIComponent(it.text)}`), token);
+    if (got === null || got > it.text.length / 20) return; // finished, or as good as
+    from = got;
+  } catch (x) { vlog('voice-retry', x?.message || x?.name); }
+  if (V.sayToken !== token) return;
+  try {
+    const whole = b || await ttsBlob(it.text);
+    if (V.sayToken !== token) return;
+    const got = await playOut(URL.createObjectURL(whole), token, from);
+    if (got === null || got > from) return;
+  } catch (x) { vlog('voice-fallback', x?.message || x?.name); }
+  await phoneVoice(it.text, token);
+}
 // Plays sentences in order as they come; the next is fetched while one plays.
 function speakQueue() {
   const token = V.sayToken = {}, items = [];
-  let ended = false, playing = false, i = 0, fallback = false;
+  let ended = false, playing = false, i = 0;
   try { navigator.audioSession && (navigator.audioSession.type = 'playback'); } catch {}
   const pump = async () => {
     if (playing || V.sayToken !== token) return;
-    if (i >= items.length) { if (ended) afterSpeech(); return; }
+    if (i >= items.length) { if (ended) { vlog('spoke', items.length + ' sentences'); afterSpeech(); } return; }
     playing = true;
-    const it = items[i++];
-    try {
-      if (fallback) throw new Error('fallback');
-      // A sentence already made plays at once; otherwise stream it, so it starts as soon as the first audio arrives.
-      const src = it.ready ? (it.b ? URL.createObjectURL(it.b) : null) : withKey(`${API}/tts?text=${encodeURIComponent(it.text)}`);
-      if (src) {
-        if (V.state !== 'speaking') { V.state = 'speaking'; renderVoice(); vlog('voice-start', it.ready ? 'made' : 'stream'); }
-        voiceOut.src = src;
-        voiceOut.preservesPitch = voiceOut.webkitPreservesPitch = true;
-        voiceOut.defaultPlaybackRate = voiceOut.playbackRate = vrate();
-        await new Promise((res, rej) => { voiceOut.onended = res; voiceOut.onerror = rej; voiceOut.play().catch(rej); });
-      } else throw new Error('no voice');
-    } catch (x) {
-      if (!fallback) vlog('voice-fallback', x?.message);
-      fallback = true;
-      if (V.state !== 'speaking') { V.state = 'speaking'; renderVoice(); }
-      if (window.speechSynthesis && V.sayToken === token) await new Promise(res => { const u = new SpeechSynthesisUtterance(it.text); u.rate = Math.min(1.5, vrate()); u.voice = speechSynthesis.getVoices().find(v => /en-GB/.test(v.lang)) || null; u.onend = res; u.onerror = res; speechSynthesis.speak(u); });
-    }
+    await speakOne(items[i++], token);
     playing = false;
-    if (V.sayToken === token) pump();
+    pump();
   };
   return {
     add(text) {
-      const it = { text };
       // the first sentence streams; later ones are made in the background while earlier ones play
-      if (items.length) ttsBlob(text).then(b => { it.b = b; it.ready = true; }, () => {});
-      items.push(it); pump();
+      items.push({ text, made: items.length ? ttsBlob(text).catch(() => null) : null }); pump();
     },
     end() { ended = true; pump(); },
   };
@@ -1168,27 +1211,15 @@ async function say(text) {
   V.state = 'speaking'; renderVoice();
   try { navigator.audioSession && (navigator.audioSession.type = 'playback'); } catch {}
   const token = V.sayToken = {};
-  try {
-    const ps = pieces(text), jobs = [];
-    const get = i => (jobs[i] ||= ttsBlob(ps[i]));
-    for (let i = 0; i < ps.length; i++) {
-      const b = await get(i);
-      if (i + 1 < ps.length) get(i + 1); // make the next piece while this one plays
-      if (V.sayToken !== token) return;
-      voiceOut.src = URL.createObjectURL(b);
-      await new Promise((res, rej) => { voiceOut.onended = res; voiceOut.onerror = rej; voiceOut.play().catch(rej); });
-      if (V.sayToken !== token) return;
-    }
-    afterSpeech();
-  } catch {
+  const its = pieces(text).map(text => ({ text }));
+  const make = it => { if (it) it.made ||= ttsBlob(it.text).catch(() => null); };
+  for (let i = 0; i < its.length; i++) {
+    if (i) make(its[i]);
+    make(its[i + 1]); // make the next piece while this one plays
+    await speakOne(its[i], token);
     if (V.sayToken !== token) return;
-    // Fall back to the phone's own voice.
-    if (!window.speechSynthesis) return afterSpeech();
-    const u = new SpeechSynthesisUtterance(text);
-    u.voice = speechSynthesis.getVoices().find(v => /en-GB/.test(v.lang)) || null;
-    u.onend = () => afterSpeech();
-    speechSynthesis.speak(u);
   }
+  afterSpeech();
 }
 function stopSpeaking() { V.sayToken = null; voiceOut.onended = null; voiceOut.pause(); try { speechSynthesis.cancel(); } catch {} }
 function afterSpeech() {
