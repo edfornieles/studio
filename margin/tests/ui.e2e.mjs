@@ -60,7 +60,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST') { (spoken[url.searchParams.get('key')] ||= []).push(JSON.parse(body).text); return res.end(w); }
     w.writeUInt32LE(8e6, 40); return void res.write(w);
   }
-  const data = await api(url.searchParams.get('key'), path, body && JSON.parse(body));
+  const data = await api(url.searchParams.get('key'), path, /^[{[]/.test(body) ? JSON.parse(body) : '');
   if (data) { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(data)); }
   try { const f = path.endsWith('/') ? path + 'index.html' : path; const b = await readFile(new URL('.' + f, root)); res.setHeader('content-type', types[f.split('.').pop()] || 'application/octet-stream'); res.end(b); }
   catch { res.statusCode = 404; res.end(); }
@@ -68,7 +68,7 @@ const server = createServer(async (req, res) => {
 await new Promise(r => server.once('listening', r));
 const base = `http://localhost:${server.address().port}`;
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 async function run(name, viewport, colorScheme) {
   const page = await browser.newPage({ viewport, colorScheme }), errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -183,10 +183,39 @@ async function run(name, viewport, colorScheme) {
       await j.evaluate(() => { openVoice('talk', null, 'your journal', { about: 'journal' }); Object.assign(V, { state: 'speaking', heard: 'I think it is something about people who give themselves up for others. '.repeat(8), said: 'That makes sense of why it is the boy who gets you. He is the person nobody came for, and then somebody did. What did it change, seeing it?' }); renderVoice(); });
       await settle(); if (h === 670) await shot('14-voice-long');
       const r = await j.evaluate(() => { const b = q => document.querySelector(q).getBoundingClientRect(); return { opts: b('.vopts').bottom, orb: b('#orb').top, orbEnd: b('#orb').bottom, state: b('#vstate').top, last: b('#vlast'), ai: b('#vlast .ai').top, end: b('#vend').top }; });
-      assert.ok(r.orb - r.opts >= 14, `circle clears the controls at ${h}`); assert.ok(r.state >= r.orbEnd); assert.ok(r.last.bottom <= r.end); assert.ok(r.last.bottom - r.ai > 50, `reply shows at ${h}`);
+      assert.ok(r.orb - r.opts >= 14, `circle clears the controls at ${h}`); assert.ok(r.state >= r.orbEnd); assert.ok(r.end < r.opts, 'End is at the top'); assert.ok(r.last.bottom - r.ai > 50, `reply shows at ${h}`);
       await j.click('#vend'); await settle();
     }
     await page.setViewportSize(size);
+  });
+  await step('voice screen: when the browser bar covers the bottom, the last words can still be scrolled to', async () => {
+    const size = page.viewportSize(), cover = 90; await page.setViewportSize({ width: size.width, height: 670 });
+    await page.evaluate(c => { document.getElementById('journal').style.height = innerHeight + c + 'px'; }, cover);
+    await j.evaluate(() => { openVoice('talk', null, 'your journal', { about: 'journal' }); Object.assign(V, { state: 'speaking', heard: 'Where were we?', said: 'We had drifted into the animals from the leash, and the lion that has only agreed to be tamed for now. '.repeat(5) }); renderVoice(); });
+    await settle(); await shot('16-voice-covered');
+    const b = await j.locator('#vlast').boundingBox(); await page.mouse.move(b.x + 50, b.y + 40); await page.mouse.wheel(0, 3000); await settle(); await shot('17-voice-scrolled');
+    assert.ok(await j.evaluate(() => document.querySelector('#vlast .ai').getBoundingClientRect().bottom) <= 670); assert.ok((await j.locator('#vend').boundingBox()).y < 100);
+    await j.click('#vend'); await page.evaluate(() => { document.getElementById('journal').style.height = ''; }); await page.setViewportSize(size); await settle();
+  });
+  await step('the microphone is asked for once per conversation, and let go at the end', async () => {
+    const r = await j.evaluate(async () => {
+      const md = navigator.mediaDevices, g0 = md.getUserMedia.bind(md), heard0 = onHeard; let asked = 0, last; md.getUserMedia = async c => { asked++; return last = await g0(c); }; onHeard = () => {};
+      const wait = ms => new Promise(r => setTimeout(r, ms)), rest = [];
+      openVoice('talk', null, 'your journal', { about: 'journal' }); V.log = [];
+      for (let i = 0; i < 3; i++) { await listen(); await wait(900); stopListening(false); await wait(200); rest.push(last.getTracks()[0].enabled); }
+      const live = last.getTracks()[0].readyState; closeVoice(); onHeard = heard0; md.getUserMedia = g0;
+      return { asked, rest, live, after: last.getTracks()[0].readyState, mic: !!mic };
+    });
+    assert.deepEqual(r, { asked: 1, rest: [false, false, false], live: 'live', after: 'ended', mic: false }); await settle();
+  });
+  await step('a dead level meter never ends your turn: the recording carries on', async () => {
+    const r = await j.evaluate(async () => {
+      const heard0 = onHeard; onHeard = () => {}; openVoice('talk', null, 'your journal', { about: 'journal' }); V.log = [];
+      const dead = V.ctx = new AudioContext(); await dead.suspend(); dead.resume = () => Promise.resolve();
+      await listen(); const l = L; await new Promise(r => setTimeout(r, 3600));
+      const out = { same: L === l, recording: l.seg.rec.state, woken: V.ctx !== dead, deaf: V.log.filter(x => x[1] === 'deaf').length >= 2 }; closeVoice(); onHeard = heard0; return out;
+    });
+    assert.deepEqual(r, { same: true, recording: 'recording', woken: true, deaf: true }); await settle();
   });
   await step('a reply is spoken to the end, even when a sentence sticks or the phone pauses it', async () => {
     const out = await j.evaluate(async () => {

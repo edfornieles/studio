@@ -1319,6 +1319,13 @@ loadLibrary();
 // the Journal tab, and it also has the notes and "Test me" pages, which open over the Library, a
 // text's page or the player and uncover them again when they close.
 const jf = $('journal');
+// The browser's bars can cover the end of the page: size the notes and journal to what can actually be seen.
+function fitFrame() {
+  const v = window.visualViewport; if (!v) return;
+  const gap = innerHeight - v.height * v.scale; // more than this is the keyboard, which the browser handles itself
+  jf.style.height = gap > 8 && gap < 170 ? `${Math.round(v.height * v.scale)}px` : '';
+}
+window.visualViewport?.addEventListener('resize', fitFrame); addEventListener('resize', fitFrame); fitFrame();
 let jfReady = false, jfQueue = [], tabNow = 'library', overTimer = 0;
 function loadJournal() { if (!jf.src) jf.src = '/journal/'; }
 function toJournal(msg) { if (jfReady) jf.contentWindow.jabber(msg); else { jfQueue.push(msg); loadJournal(); } }

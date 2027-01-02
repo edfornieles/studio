@@ -17,7 +17,9 @@ What is new there, to keep when you merge:
 
 ## Keep the same, so the comparison is fair
 - **Reply length.** The owner asked for longer replies. A developed thought gets 70 to 120 words, about half a minute; "yeah, maybe" gets two or three sentences; up to 180 when asked to explain. Still one point per turn, with room to unfold, and no habit of ending on a question. Use `TURN_TAKING` as it stands; if you think it should change, propose it separately.
-- **Layout.** The circle never moves into the controls however long the words are, and the reply stays readable above End. `npm run test:ui` checks this.
+- **Layout.** The circle never moves into the controls however long the words are, long replies scroll to their last line, and End sits at the top because the iPhone browser bar can cover the bottom. `npm run test:ui` checks this.
+- **Microphone.** Keep one stream for the whole conversation (`micRest`, `micOff`): WebKit asks permission again when a page reopens the mic without a tap.
+- **Patience.** The speaker pauses to think. Flux runs at `eot_threshold` 0.9 with a grace of about a second, and a silent level meter must never end a turn.
 - **Saving.** Ending a talk still saves the transcript and updates the notes (`wrap`).
 
 ## What to improve

@@ -1125,7 +1125,7 @@ async function journal(req, env, path, L, url, ctx) {
       const q = url.searchParams;
       return env.AI.run('@cf/deepgram/flux', {
         encoding: 'linear16', sample_rate: '16000',
-        eot_threshold: q.get('eot') || '0.8', eot_timeout_ms: q.get('timeout') || '6000',
+        eot_threshold: q.get('eot') || '0.9', eot_timeout_ms: q.get('timeout') || '7500', // patient: pauses for thought are common here
       }, { websocket: true });
     }
     if (parts[0] === 'tts' && req.method === 'GET') { // streamed, so an <audio> element can start playing as it arrives
