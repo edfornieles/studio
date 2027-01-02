@@ -731,6 +731,9 @@ async function resolveSource(env, L, id) {
 }
 // Something they are writing: plan/<id>.json holds the idea and the pieces collected for it, in sections.
 const planKey = (L, id) => `library/_journal/${L}/plan/${String(id).replace(/[^a-z0-9]/gi, '')}.json`;
+// Its Google document, sent here by journal/essays.gs: {url, text (the Writing tab), notes (typed by hand in Notes), at}.
+const draftKey = (L, id) => `library/_journal/${L}/draft/${String(id).replace(/[^a-z0-9]/gi, '')}.json`;
+const getDraft = async (env, L, id) => { const d = await env.FILES.get(draftKey(L, id), 'json'); return d && { url: d.url, at: d.at, words: (d.text.match(/\S+/g) || []).length }; };
 const UNPLACED = 'To place';
 const cleanPlan = p => ({ idea: String(p?.idea || '').slice(0, 6000), sections: (Array.isArray(p?.sections) ? p.sections : []).slice(0, 30).map(s => ({ title: String(s.title || '').trim().slice(0, 200), ...(s.note ? { note: String(s.note).slice(0, 2000) } : {}),
   pieces: (s.pieces || []).slice(0, 200).map(x => ({ id: /^[a-z0-9]+$/.test(x.id || '') ? x.id : newId(), text: String(x.text || '').trim().slice(0, 6000), from: String(x.from || '').slice(0, 300), ...(x.why ? { why: String(x.why).slice(0, 1000) } : {}), ...(x.mine ? { mine: true } : {}) })).filter(x => x.text) })).filter(s => s.title) });
@@ -773,7 +776,10 @@ async function toEssay(env, L, e) {
 }
 async function sourceContext(env, L, source, limit = 150000) {
   if (!source) return '';
-  if (source.writing) { const p = await env.FILES.get(planKey(L, source.id), 'json'); return p ? `The plan and the pieces collected for it:\n${planText(p)}` : ''; }
+  if (source.writing) {
+    const [p, d] = await Promise.all([env.FILES.get(planKey(L, source.id), 'json'), env.FILES.get(draftKey(L, source.id), 'json')]);
+    return [d?.text?.trim() && `Their draft so far, as it stands in their document:\n<draft>\n${d.text.slice(0, 60000)}\n</draft>`, p && `The plan and the pieces collected for it:\n${planText(p)}`, d?.notes?.trim() && `Notes they typed by hand in the document:\n${d.notes.slice(0, 20000)}`].filter(Boolean).join('\n\n');
+  }
   if (source.book) {
     const man = await env.FILES.get(`library/${source.book}/manifest.json`, 'json');
     const secs = man?.sections || [];
@@ -1106,6 +1112,26 @@ async function journal(req, env, path, L, url, ctx) {
   const base = `library/_journal/${L}/`;
   try {
     if (!parts.length || parts[0] === '') return json((await env.FILES.get(base + 'index.json', 'json')) || []);
+    if (parts[0] === 'essays') { // for journal/essays.gs, which keeps a Google document per essay
+      const own = (await ownSources(env, L)).filter(s => s.writing);
+      if (req.method === 'PUT' && parts[1]) {
+        if (!own.some(s => s.id === parts[1])) return json({ error: 'Not found' }, 404);
+        const b = await req.json().catch(() => null);
+        if (typeof b?.text !== 'string') return json({ error: 'text' }, 400);
+        await env.FILES.put(draftKey(L, parts[1]), JSON.stringify({ url: /^https:\/\/docs\.google\.com\//.test(b.url || '') ? b.url : '', text: b.text.slice(0, 500000), notes: String(b.notes || '').slice(0, 100000), at: Date.now() }));
+        return json({ ok: true });
+      }
+      if (req.method !== 'GET') return json({ error: 'Not found' }, 404);
+      const idx = (await env.FILES.get(base + 'index.json', 'json')) || [];
+      return json(await Promise.all(own.map(async s => {
+        const said = [];
+        for (const x of idx.filter(x => x.kind === 'notes' && x.source?.id === s.id).reverse()) {
+          const e = await env.FILES.get(base + 'e/' + x.id + '.json', 'json');
+          (e?.turns || []).forEach((t, i) => { if (t.role === 'me' && t.text?.trim()) said.push({ id: `${x.id}-${i}`, text: t.text.trim() }); });
+        }
+        return { id: s.id, title: s.title, ...cleanPlan(await env.FILES.get(planKey(L, s.id), 'json')), said };
+      })));
+    }
     if (parts[0] === 'plans' && parts[1]) {
       if (!(await ownSources(env, L)).some(s => s.id === parts[1] && s.writing)) return json({ error: 'Not found' }, 404);
       const k = planKey(L, parts[1]);
@@ -1114,10 +1140,10 @@ async function journal(req, env, path, L, url, ctx) {
       else if (req.method === 'POST') { // one more piece, to be placed later
         const x = await req.json().catch(() => ({}));
         if (!String(x.text || '').trim()) return json({ error: 'Nothing to add.' }, 400);
-        return json(await addPiece(env, L, parts[1], x));
+        return json({ ...(await addPiece(env, L, parts[1], x)), doc: await getDraft(env, L, parts[1]) });
       }
       if (req.method === 'PUT') await env.FILES.put(k, JSON.stringify(p));
-      return json(p);
+      return json({ ...p, doc: await getDraft(env, L, parts[1]) });
     }
     if (parts[0] === 'walks' && req.method === 'GET') return json(await getWalks(env, L));
     if (parts[0] === 'walks' && parts[1] && req.method === 'PUT') {

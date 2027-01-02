@@ -14,6 +14,7 @@ A personal audiobook library and journal at **https://jabber.edfornieles.com**, 
 | `deploy/deploy.py` | Uploads the files and the Worker |
 | `js/pdf.js`, `js/extract.js` | PDF text extraction (two columns, running headers, footnotes), used by the Journal's upload and the generator |
 | `generator/` | Makes the audiobooks: PDF or link to text to narration |
+| `journal/essays.gs` | Google Apps Script that keeps a Drive document per essay, with Notes and Writing tabs |
 | `journal/diary-sync.gs` | Google Apps Script that keeps the Diary document and the Journal in step |
 | `lab/`, `listen/` | The original lock-screen test page; a redirect for old links |
 | `docs/` | Plans for the journal and for sharing |
@@ -112,3 +113,5 @@ A book's chapters can be laid along a route the reader knows (`walks.json` in th
 An essay is an own source with `writing: true`. Its idea and collected pieces are in `library/_journal/<listener>/plan/<id>.json`: `{idea, sections: [{title, note, pieces: [{id, text, from, why, mine}]}]}`. `mine` marks the listener's own words; everything else is a quote, with where it's from. GET and PUT `/plans/<id>` read and replace it; POST adds one piece under "To place".
 
 Essays have their own list in the Library and start from + → Start an essay. Notes on any text and journal entries have "Use in an essay". In any conversation, saying "add that to my essay", or just "save that", saves the idea word for word (`toEssay` in the worker). "Talk it through" gives Claude the plan and pieces, as an editor, not a ghostwriter. What you say is kept as notes on the essay, but never sorted into parts or tested. Pieces are private like book text: storage only, never in git.
+
+`journal/essays.gs` runs in the Diary's script project (setup is at the top of the file). GET `/essays` gives it the plans and what has been said; it PUTs `/essays/<id>` with the Writing tab and any notes typed by hand, kept in `draft/<id>.json` and given to Claude in "Talk it through".

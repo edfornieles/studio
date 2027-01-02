@@ -700,6 +700,7 @@ function renderEssay(t, el) {
   const n = noteOn(t, '');
   if (n) el.append(action(I.chat, 'What you’ve said so far', dayOf(n.date), () => openOver({ entry: n.id })));
   if (!p) return addText(el, 'p', 'secnote', 'Loading…');
+  if (p.doc?.url) { const b = action(I.chat, 'Open the document', p.doc.words ? `${p.doc.words.toLocaleString()} words written` : 'Notes and writing, in Google Docs', () => window.open(p.doc.url, '_blank', 'noopener')); b.id = 'essayDoc'; el.append(b); }
   addText(el, 'div', 'label', 'The idea');
   const idea = addText(el, 'p', 'idea', p.idea || 'Not written down yet.'); idea.style.marginTop = '10px'; idea.style.marginBottom = '0';
   addText(el, 'button', 'more', 'Change it').onclick = () => openSheet(s => {

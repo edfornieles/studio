@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Jabber: audiobooks from PDFs and links, with a journal (static files, no build step)",
   "scripts": {
-    "test": "node --test tests/unit.test.js",
+    "test": "node --test tests/unit.test.js tests/essays.test.js",
     "test:ui": "node tests/ui.e2e.mjs",
     "test:lab": "node tests/lab.e2e.mjs"
   }
