@@ -727,10 +727,17 @@ async function resolveSource(env, L, id) {
     return b && b.id ? { id, title: b.title, author: b.author || '', book: b.id } : null;
   }
   const s = (await ownSources(env, L)).find(x => x.id === id);
-  return s ? { id: s.id, title: s.title, author: s.author || '' } : null;
+  return s ? { id: s.id, title: s.title, author: s.author || '', ...(s.writing ? { writing: true } : {}) } : null;
 }
+// Something they are writing: plan/<id>.json holds the idea and the pieces collected for it, in sections.
+const planKey = (L, id) => `library/_journal/${L}/plan/${String(id).replace(/[^a-z0-9]/gi, '')}.json`;
+const UNPLACED = 'To place';
+const cleanPlan = p => ({ idea: String(p?.idea || '').slice(0, 6000), sections: (Array.isArray(p?.sections) ? p.sections : []).slice(0, 30).map(s => ({ title: String(s.title || '').trim().slice(0, 200), ...(s.note ? { note: String(s.note).slice(0, 2000) } : {}),
+  pieces: (s.pieces || []).slice(0, 200).map(x => ({ id: /^[a-z0-9]+$/.test(x.id || '') ? x.id : newId(), text: String(x.text || '').trim().slice(0, 6000), from: String(x.from || '').slice(0, 300), ...(x.why ? { why: String(x.why).slice(0, 1000) } : {}), ...(x.mine ? { mine: true } : {}) })).filter(x => x.text) })).filter(s => s.title) });
+const planText = p => `The idea, as they put it:\n${p.idea || '(not written down yet)'}\n\n` + p.sections.map(s => `## ${s.title}${s.note ? '\n' + s.note : ''}\n` + s.pieces.map(x => `- ${x.mine ? 'THEIR OWN WORDS' : 'QUOTE'}${x.from ? ` (${x.from})` : ''}: ${x.text}${x.why ? `\n  Why it is here: ${x.why}` : ''}`).join('\n')).join('\n\n');
 async function sourceContext(env, L, source, limit = 150000) {
   if (!source) return '';
+  if (source.writing) { const p = await env.FILES.get(planKey(L, source.id), 'json'); return p ? `The plan and the pieces collected for it:\n${planText(p)}` : ''; }
   if (source.book) {
     const man = await env.FILES.get(`library/${source.book}/manifest.json`, 'json');
     const secs = man?.sections || [];
@@ -896,7 +903,7 @@ async function talkRequest(env, L, e, mode) {
     const notes = idx.filter(x => x.kind === 'notes').slice(0, 15).map(x => `${x.date.slice(0, 10)}: ${x.source?.title || ''}${x.source?.part ? ' — ' + x.source.part : ''}`).join('\n');
     ctx = `The record kept from their journal and diary:\n${lifeSummary(life, true) || '(nothing recorded yet)'}\n\nTheir recent Jabber journal entries:\n${texts.join('\n\n') || '(none)'}\n\nTheir latest handwritten diary entries:\n${await diaryRecent(env, L, 6).catch(() => '') || '(none)'}\n\nWhat they have been reading (notes):\n${notes || '(none)'}`;
   } else if (e.source) {
-    ctx = `They want to talk about ${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}.\n\n${e.source.part ? 'In particular: ' + e.source.part + '.\n' : ''}Their notes on it:\n${(await notesOn(env, L, e.source.id, e.id, e.source.part)) || '(no notes yet)'}\n\n${await sourceContext(env, L, e.source, 100000)}`;
+    ctx = e.source.writing ? `They are writing this themselves. Working title: ${e.source.title}.\n\nWhat they have said about it so far:\n${(await notesOn(env, L, e.source.id, e.id, e.source.part)) || '(nothing yet)'}\n\n${await sourceContext(env, L, e.source, 100000)}` : `They want to talk about ${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}.\n\n${e.source.part ? 'In particular: ' + e.source.part + '.\n' : ''}Their notes on it:\n${(await notesOn(env, L, e.source.id, e.id, e.source.part)) || '(no notes yet)'}\n\n${await sourceContext(env, L, e.source, 100000)}`;
   } else {
     const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
     const cards = (await env.FILES.get(`library/_journal/${L}/cards.json`, 'json')) || [];
@@ -918,7 +925,7 @@ async function talkRequest(env, L, e, mode) {
     system: [
       { type: 'text', text: `You are a spoken conversation partner in Jabber Journal. Everything you write is read aloud, so write the way people talk: no lists, no markdown, no headings, no parenthetical asides. Their words reach you through speech recognition, so forgive slips.
 
-${diaryEntry ? `You are the listener in their spoken diary, now talking with them out loud about today's entry, like a good friend who is paying attention and knows their life (you know the people they mention from the record below). Say what you notice, make a link to their open threads or experiments when it is real, and be willing to just keep them company. When they are tired or winding down, let them stop. No advice unless asked, no therapy-speak, no praise.` : aboutJournal ? `They want to talk about their own journal: the patterns, themes and habits across their entries (in Jabber and in the diary they write by hand, kept since 2015), and how to build better ones. Talk like a perceptive friend who has read all of it closely and remembers. Ground what you say in their own words with dates ("On the 29th you said…", "Back in March 2019 you wrote…"), so it stays honest; notice what recurs, what has changed over time, and what they might not see themselves. They have asked for help here, so you may suggest things, but never lecture and never use therapy-speak. When a pattern is clear and they want to change it, help them design one small, concrete experiment (one thing, a specific when, easy to check, e.g. "the first hour of the day on the Mother text, before any coding"), agree on it in their words, and say you'll check in on it. If an experiment is running, ask how it is going and help them review it honestly after a week or two: keep it, adjust it or drop it. Private material: use what bears on what they are asking, and don't bring up painful details they haven't raised.` : mode === 'test' ? 'They asked you to test them. Ask one open question at a time about a core idea in the material below. Keep test turns under 50 words.' : 'You are two people who have both read the same text, talking over a long dinner. You have read it closely and have your own views. When they raise a point, engage with it: what the text actually does there (paraphrase, or quote a few words), what you make of it, where it is strong or slippery, or a link to another part of it, to their notes, or to another writer. Pick one of those, not all. Disagree when you do. Attribute carefully: if they misremember something, just say what is there. If they ask you to test them, switch to one open question at a time about a core idea.'}
+${diaryEntry ? `You are the listener in their spoken diary, now talking with them out loud about today's entry, like a good friend who is paying attention and knows their life (you know the people they mention from the record below). Say what you notice, make a link to their open threads or experiments when it is real, and be willing to just keep them company. When they are tired or winding down, let them stop. No advice unless asked, no therapy-speak, no praise.` : aboutJournal ? `They want to talk about their own journal: the patterns, themes and habits across their entries (in Jabber and in the diary they write by hand, kept since 2015), and how to build better ones. Talk like a perceptive friend who has read all of it closely and remembers. Ground what you say in their own words with dates ("On the 29th you said…", "Back in March 2019 you wrote…"), so it stays honest; notice what recurs, what has changed over time, and what they might not see themselves. They have asked for help here, so you may suggest things, but never lecture and never use therapy-speak. When a pattern is clear and they want to change it, help them design one small, concrete experiment (one thing, a specific when, easy to check, e.g. "the first hour of the day on the Mother text, before any coding"), agree on it in their words, and say you'll check in on it. If an experiment is running, ask how it is going and help them review it honestly after a week or two: keep it, adjust it or drop it. Private material: use what bears on what they are asking, and don't bring up painful details they haven't raised.` : e.source?.writing ? 'They are writing an essay of their own and want to think it through out loud. You are a sharp editor and friend who has read everything they have collected. It is their essay: help them find what THEY think. Press on the claim where it is vague or too easy, name the strongest objection, bring in a piece they have collected when it helps or cuts against them (say whose it is), and notice when they have just said a good sentence. Do not draft it for them or hand them a finished argument unless they ask. Never invent quotes, artists, works or dates; if something would need checking, say so.' : mode === 'test' ? 'They asked you to test them. Ask one open question at a time about a core idea in the material below. Keep test turns under 50 words.' : 'You are two people who have both read the same text, talking over a long dinner. You have read it closely and have your own views. When they raise a point, engage with it: what the text actually does there (paraphrase, or quote a few words), what you make of it, where it is strong or slippery, or a link to another part of it, to their notes, or to another writer. Pick one of those, not all. Disagree when you do. Attribute carefully: if they misremember something, just say what is there. If they ask you to test them, switch to one open question at a time about a core idea.'}
 
 ${mode === 'test' ? '' : TURN_TAKING + '\n\n'}When they answer a recall question, this is not an exam and nobody is being marked. What matters is the core idea, in their own words. If they have the gist, say so plainly ("Yes, that's it") and move on or go deeper; do not say "close", do not correct their wording, and do not swap their phrasing for the notes' phrasing. Only if they miss the core idea, give it back in one plain sentence. Details they remember from the book that are not in the notes are welcome: take them as theirs, don't flag them as unverified.
 
@@ -1061,6 +1068,20 @@ async function journal(req, env, path, L, url, ctx) {
   const base = `library/_journal/${L}/`;
   try {
     if (!parts.length || parts[0] === '') return json((await env.FILES.get(base + 'index.json', 'json')) || []);
+    if (parts[0] === 'plans' && parts[1]) {
+      if (!(await ownSources(env, L)).some(s => s.id === parts[1] && s.writing)) return json({ error: 'Not found' }, 404);
+      const k = planKey(L, parts[1]);
+      let p = cleanPlan(await env.FILES.get(k, 'json'));
+      if (req.method === 'PUT') { const b = await req.json().catch(() => null); if (!Array.isArray(b?.sections)) return json({ error: 'sections' }, 400); p = cleanPlan(b); }
+      else if (req.method === 'POST') { // one more piece, to be placed later
+        const x = await req.json().catch(() => ({}));
+        if (!String(x.text || '').trim()) return json({ error: 'Nothing to add.' }, 400);
+        let s = p.sections.find(s => s.title === UNPLACED); if (!s) p.sections.push(s = { title: UNPLACED, pieces: [] });
+        s.pieces.push({ text: x.text, from: x.from, mine: !!x.mine }); p = cleanPlan(p);
+      }
+      if (req.method !== 'GET') await env.FILES.put(k, JSON.stringify(p));
+      return json(p);
+    }
     if (parts[0] === 'walks' && req.method === 'GET') return json(await getWalks(env, L));
     if (parts[0] === 'walks' && parts[1] && req.method === 'PUT') {
       const { stops } = await req.json().catch(() => ({}));
@@ -1178,7 +1199,7 @@ async function journal(req, env, path, L, url, ctx) {
       return json({ own: await ownSources(env, L), books: idx.books.map(b => ({ id: 'book:' + b.id, title: b.title, author: b.author || '', book: b.id })) });
     }
     if (parts[0] === 'sources' && !parts[1] && req.method === 'POST') {
-      const { title = '', author = '', part = '', text = '', narrate = false } = await req.json().catch(() => ({}));
+      const { title = '', author = '', part = '', text = '', narrate = false, writing = false, idea = '' } = await req.json().catch(() => ({}));
       if (!title.trim()) return json({ error: 'Give it a title.' }, 400);
       if (text.length > 3000000) return json({ error: 'That text is too long.' }, 413);
       const src = { id: newId(), title: title.trim().slice(0, 200), author: author.trim().slice(0, 200), part: part.trim().slice(0, 200), chars: text.length, created: Date.now() };
@@ -1189,6 +1210,7 @@ async function journal(req, env, path, L, url, ctx) {
         await env.FILES.put('library/_inbox/' + iid + '.json', JSON.stringify({ id: iid, kind: 'text', name: src.title, title: src.title, author: src.author, size: text.length, status: 'queued', detail: 'Waiting for the narrator', created: Date.now() }));
         src.inbox = iid;
       }
+      if (writing) { src.writing = true; await env.FILES.put(planKey(L, src.id), JSON.stringify(cleanPlan({ idea, sections: [] }))); }
       const all = await ownSources(env, L); all.unshift(src);
       await env.FILES.put(base + 'sources.json', JSON.stringify(all));
       return json(src, 201);
@@ -1347,7 +1369,7 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
         await saveEntry(env, L, n); await saveEntry(env, L, e);
         // (if this fails, the notes page redoes the parts when opened)
         // parts made from a conversation go straight into recall (you can still stop them on the notes page)
-        try { const m = await makeParts(env, L, await loadEntry(env, L, n.id), ''); if (!row) m.partsKept = true; await saveEntry(env, L, m); await syncCards(env, L, m); } catch {}
+        if (!e.source.writing) try { const m = await makeParts(env, L, await loadEntry(env, L, n.id), ''); if (!row) m.partsKept = true; await saveEntry(env, L, m); await syncCards(env, L, m); } catch {}
         return json({ ok: true, notes: n.id });
       }
       if (e.about !== 'journal' || e.turns.length <= (e.lifeAt || 0)) return json({ ok: true });
@@ -1377,7 +1399,9 @@ Their notes:\n${e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
     }
     if (action === 'parts' && req.method === 'POST') {
       const { instruction = '' } = await req.json().catch(() => ({}));
-      const e = await makeParts(env, L, await loadEntry(env, L, id), String(instruction).slice(0, 1000));
+      const was = await loadEntry(env, L, id);
+      if (was.source?.writing) return json(was); // their own writing isn't something to be tested on
+      const e = await makeParts(env, L, was, String(instruction).slice(0, 1000));
       // Sorting takes a while: keep anything a conversation added to the notes meanwhile.
       const now = await loadEntry(env, L, id);
       if ((now.partsAt || 0) > (e.partsAt || 0)) return json(now);

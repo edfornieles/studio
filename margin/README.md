@@ -106,3 +106,9 @@ npm run test:lab    # the lock-screen test page; needs lab/audio, which is not i
 
 ## The walk
 A book's chapters can be laid along a route the reader knows (`walks.json` in their storage, `/walks` in the Worker): each stop has a place, what it is like there, and a chapter. **Walk it** asks for each chapter from its place and counts as a review of that chapter's route; **Which chapter?** reads out images from the notes to be put back where they live, bringing back the ones last mixed up first. Real places are personal: keep them in storage, never in this repository.
+
+## Essays you're writing
+
+An essay is an own source with `writing: true`. Its idea and collected pieces are in `library/_journal/<listener>/plan/<id>.json`: `{idea, sections: [{title, note, pieces: [{id, text, from, why, mine}]}]}`. `mine` marks the listener's own words; everything else is a quote, with where it's from. GET and PUT `/plans/<id>` read and replace it; POST adds one piece under "To place".
+
+Essays have their own list in the Library and start from + → Start an essay. Notes on any text have "Use in an essay". "Talk it through" gives Claude the plan and pieces, as an editor, not a ghostwriter. What you say is kept as notes on the essay, but never sorted into parts or tested. Pieces are private like book text: storage only, never in git.

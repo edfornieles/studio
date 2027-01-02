@@ -37,11 +37,17 @@ function api(key, path, body) {
   if (path.startsWith('/library/_ai/summaries')) return {};
   if (path === '/library/_journal') return index(entries);
   if (path === '/library/_journal/cards') return [{ id: 'p1', entry: 'n1', source: 'On Lanterns', cue: 'What do they hide?', due: now - 1 }, { id: 'p2', entry: 'n2', source: 'A Longer Book', cue: 'How does it begin?', kind: 'part', title: 'Setting out', image: 'A door', due: now - 1 }, { id: 'p3', entry: 'n3', source: 'A Longer Book', cue: 'And then?', kind: 'part', title: 'The turn', image: 'A red kite', due: now + 1e9 }];
+  if (path.startsWith('/library/_journal/plans/')) {
+    const p = states[key].plan ||= { idea: '', sections: [] };
+    if (body?.sections) return states[key].plan = body;
+    if (body) { const s = p.sections.find(s => s.title === 'To place') || (p.sections.push({ title: 'To place', pieces: [] }), p.sections.at(-1)); s.pieces.push({ id: 'x' + s.pieces.length, ...body }); }
+    return p;
+  }
   if (path === '/library/_journal/walks') return states[key].walks || {};
   if (path.startsWith('/library/_journal/walks/')) return states[key].walks = { [path.split('/').pop()]: { stops: body.stops } };
   if (path.startsWith('/library/_journal/review/')) { sent.push({ path, ...body }); return { intent: 'answer', score: 3, say: 'Yes.' }; }
   if (path === '/library/_journal/sources' && !body) return { own: [...(states[key].added || []), ...own], books: [{ ...src }, { id: 'book:book', title: other.title, author: other.author, book: 'book' }] };
-  if (path === '/library/_journal/sources') { const n = { id: 'own' + Date.now(), title: body.title, author: body.author, chars: 0, created: Date.now() }; (states[key].added ||= []).unshift(n); return n; }
+  if (path === '/library/_journal/sources') { const n = { id: 'own' + Date.now(), title: body.title, author: body.author, chars: 0, created: Date.now(), ...(body.writing ? { writing: true } : {}) }; if (body.writing) states[key].plan = { idea: body.idea, sections: [] }; (states[key].added ||= []).unshift(n); return n; }
   if (path === '/library/_journal/life') return { threads: [{ title: 'The paper', status: 'open', history: [{ note: 'Not started' }] }], experiments: [], people: [] };
   if (path === '/library/_journal/letter') return { latest: { week: '2026-12-27', text: 'Dear you.\n\nA week.' }, due: '2026-12-27' };
   m = path.match(/^\/library\/_journal\/e\/(\w+)(?:\/(\w+))?$/);
@@ -169,6 +175,21 @@ async function run(name, viewport, colorScheme) {
     assert.equal(await page.textContent('#tbody h1'), 'Outline'); await shot('10-paper');
     await page.click('#tbody .more'); await page.fill('#chIn', 'Chapter 2'); await page.click('#sheetBody .primary'); await settle(); assert.equal(await j.textContent('#etitle'), 'Chapter 2');
     await j.click('#close'); await page.waitForTimeout(700); await page.click('#tclose'); await settle();
+  });
+  await step('an essay of your own: start it, collect a quote and a note, talk it through', async () => {
+    await page.click('#addBtn'); await settle(); await page.click('#essayGo'); await page.fill('#esTitle', 'On Fences'); await page.fill('#esIdea', 'A fence is a tool for thinking.'); await page.click('#sheetBody .primary'); await settle();
+    assert.equal(await page.textContent('#tbody h1'), 'On Fences'); assert.match(await page.textContent('#tbody .idea'), /tool for thinking/);
+    await page.click('#tbody .more:has-text("Add a piece")'); await page.fill('#pcText', 'Good fences make good neighbours'); await page.fill('#pcFrom', 'Robert Frost'); await page.fill('#pcSec', 'Limits'); await page.click('#sheetBody .primary'); await settle();
+    assert.match(await page.textContent('#tbody .piece'), /Good fences.*Robert Frost/); await page.click('#tclose'); await settle();
+    await page.click('.title-card:has-text("A Longer Book") .tnotes'); await settle(); await page.click('#tbody .rows button:has-text("One")'); await settle(); await j.click('[data-etab=notes]');
+    await j.click('[data-essay]'); await j.fill('#esBit', 'The door is a fence that opens.'); await j.click('[data-to]'); await j.waitForSelector('text=It’s in there'); await j.evaluate(() => closeSheet());
+    await j.click('#close'); await page.waitForTimeout(700); await page.click('#tclose'); await settle();
+    assert.equal(await page.locator('.title-card:has-text("On Fences")').count(), 0); await page.click('.essay'); await settle();
+    await page.waitForSelector('.piece.mine:has-text("fence that opens")'); await shot('18-essay');
+    await page.click('.piece.mine'); await page.fill('#pcSec', 'Limits'); await page.click('#sheetBody .primary'); await settle(); assert.equal(await page.locator('#tbody .rows').nth(0).locator('.piece').count(), 2);
+    await j.evaluate(() => { window.listen0 = listen; listen = () => {}; }); await page.click('#essayTalk'); await settle();
+    assert.deepEqual(await j.evaluate(() => [V.mode, V.sourceTitle, V.toNotes]), ['talk', 'On Fences', true]); await j.evaluate(() => { listen = listen0; });
+    await j.click('#vend'); await page.waitForTimeout(700); assert.equal(await top(), 'tpage'); await page.click('#tclose'); await settle();
   });
   await step('Test me opens over the Library and closes back to it', async () => {
     await page.click('#testAll'); await j.waitForSelector('text=2 to recall today'); await settle(); await shot('11-test');

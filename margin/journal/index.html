@@ -239,6 +239,10 @@ window.jabber = d => { // called straight from the Library's tap, so sound and t
   if (d.type === 'open') {
     over = true; document.body.classList.add('over');
     if (d.test) openVoice('test', d.source || null, d.title || '', { entryOnly: d.entry, walk: d.walk, start: true });
+    else if (d.talk) { // an essay they're writing: carry on the same conversation
+      const was = index.find(x => x.kind === 'talk' && x.source?.id === d.source);
+      openVoice('talk', d.source, d.title || '', { talkId: was?.id, toNotes: true, start: true });
+    }
     else if (d.entry) openEntry(d.entry, null, 'talk');
     else if (d.part) openEntry(null, { kind: 'notes', source: d.source, part: d.part, title: d.title });
     else openWhole(d.source, d.title);
@@ -395,6 +399,21 @@ async function pickSource(done) {
   });
 }
 
+// Send some of a note to an essay you're writing, trimmed to the bit you want.
+async function forEssay(text) {
+  openSheet('<h2>Use in an essay</h2><p class="sub">Loading…</p>');
+  try { await loadSources(); } catch (e) { $('sheetBody').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const all = (sources.own || []).filter(s => s.writing), src = entry?.source;
+  if (!all.length) { $('sheetBody').innerHTML = '<h2>Use in an essay</h2><p class="sub">You haven’t started one. In the Library, tap + and then “Start an essay”.</p>'; return; }
+  $('sheetBody').innerHTML = `<h2>Use in an essay</h2><p class="sub">Keep only the bit you want.</p><textarea class="field" id="esBit" rows="7" aria-label="The bit to keep"></textarea><p class="err" id="esErr"></p><ul class="rows">${all.map(s => `<li><button data-to="${s.id}"><span class="x"><span class="t">${esc(s.title)}</span></span></button></li>`).join('')}</ul>`;
+  $('esBit').value = text;
+  $('sheetBody').querySelectorAll('[data-to]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { await post('/plans/' + b.dataset.to, { text: $('esBit').value, from: src ? 'on ' + [src.title, src.part].filter(Boolean).join(', ') : '', mine: true }); $('sheetBody').innerHTML = '<h2>It’s in there</h2><p class="sub">Under “To place”, until you decide where it goes.</p>'; }
+    catch (x) { b.disabled = false; $('esErr').textContent = x.message; }
+  });
+}
+
 // ---------- entry view ----------
 let entry = null, draft = null; // draft: {kind, source, part, title} for a new entry
 let busy = '', lastErr = null, editing = -1, editingKeeper = null;
@@ -535,7 +554,7 @@ function renderEntry() {
     const audio = (t.audio || []).length;
     const norm = x => String(x).replace(/\s+/g, ' ').trim();
     const shown = t.paras?.list && norm(t.paras.list.join(' ')) === norm(t.text) ? t.paras.list.join('\n\n') : t.text; // paragraphs, same words
-    html += `<div class="msg-me">${esc(shown || (audio ? '(no words heard)' : ''))}<div class="acts">${audio ? `<button data-play="${i}">${playing === i ? I.pause : I.play}${playing === i ? 'Pause' : 'Listen'}</button>` : ''}<button data-edit="${i}">Fix text</button></div></div>`;
+    html += `<div class="msg-me">${esc(shown || (audio ? '(no words heard)' : ''))}<div class="acts">${audio ? `<button data-play="${i}">${playing === i ? I.pause : I.play}${playing === i ? 'Pause' : 'Listen'}</button>` : ''}<button data-edit="${i}">Fix text</button>${notes && !e?.source?.writing ? `<button data-essay="${i}">Use in an essay</button>` : ''}</div></div>`;
   });
   if (busy) html += `<div class="typing">${esc(busy)}</div>`;
   else if (e && !notes && turns.some(t => t.role === 'claude')) html += `<button class="contvoice" id="contvoice">${I.wave}<span>Talk it through out loud</span></button>`;
@@ -548,6 +567,7 @@ function renderEntry() {
   if (lastErr?.retry) $('retry').onclick = () => { const r = lastErr.retry; lastErr = null; r(); };
   $('thread').querySelectorAll('[data-play]').forEach(b => b.onclick = () => togglePlay(+b.dataset.play));
   $('thread').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { editing = +b.dataset.edit; renderEntry(); $('fix')?.focus(); });
+  $('thread').querySelectorAll('[data-essay]').forEach(b => b.onclick = () => forEssay(entry.turns[+b.dataset.essay].text));
   $('thread').querySelectorAll('[data-canceledit]').forEach(b => b.onclick = () => { editing = -1; renderEntry(); });
   $('thread').querySelectorAll('[data-save]').forEach(b => b.onclick = async () => {
     const i = +b.dataset.save, text = $('fix').value;
@@ -560,7 +580,8 @@ function renderEntry() {
   renderMove();
   // Notes have three pages: Talk (welcome + conversation), Parts, My notes.
   const paged = notes && !!e && e.turns.some(t => t.role === 'me' && t.text);
-  $('etabs').hidden = !paged;
+  $('etabs').hidden = !paged; $('etabs').querySelector('[data-etab=parts]').hidden = !!e?.source?.writing;
+  if (e?.source?.writing && etab === 'parts') etab = 'talk';
   if (!paged) etab = 'notes';
   document.querySelectorAll('[data-etab]').forEach(b => b.classList.toggle('on', b.dataset.etab === etab));
   $('talkBox').hidden = etab !== 'talk';
@@ -579,6 +600,7 @@ function renderParts() {
   const show = kindOf() === 'notes' && e && e.turns.some(t => t.role === 'me' && t.text);
   box.hidden = !show;
   if (!show) { box.innerHTML = ''; return; }
+  if (e.source?.writing) { box.innerHTML = ''; box.hidden = true; return; } // your own essay: nothing to be tested on
   const ps = e.parts || [];
   if (!ps.length) {
     box.innerHTML = `<h3>Parts</h3><div class="keeper"><div class="k">Your notes are sorted into parts automatically, in the order of the text, each with an image to hang it on. They’re what you’ll be tested on.</div><div class="kacts"><button class="keep" id="chunk">Sort now</button></div></div>`;
@@ -599,6 +621,7 @@ function renderParts() {
   if ($('unkeep')) $('unkeep').onclick = () => saveParts(e.parts, false);
 }
 async function chunk(instruction = '') {
+  if (entry?.source?.writing) return;
   busy = 'Sorting your notes into parts…'; renderEntry(); scrollDown();
   try { entry = await post('/e/' + entry.id + '/parts', { instruction }); } catch (x) { lastErr = { message: x.message, retry: () => chunk(instruction) }; }
   busy = ''; renderEntry();

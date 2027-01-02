@@ -78,6 +78,10 @@ body.covered .mini { display: none; }
 .twrap .part { font-size: 13px; color: var(--soft); margin: 22px 0 0; }
 .twrap .rows .x small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .twrap .none .t { font-weight: 400; } .twrap .none .d { color: var(--accent); font-weight: 700; }
+.twrap .idea { font-size: 19px; line-height: 1.4; margin: 0 0 22px; white-space: pre-line; }
+.twrap .secnote { font-size: 14px; color: var(--soft); margin: 6px 0 4px; }
+.twrap .rows .piece { display: block; } .twrap .piece .q { display: block; font-size: 16px; line-height: 1.45; } .twrap .piece.mine .q { font-weight: 700; }
+.twrap .piece small { display: block; font-size: 13px; color: var(--soft); margin-top: 5px; }
 .twrap .more { font-size: 14px; font-weight: 700; margin-top: 16px; text-decoration: underline; text-underline-offset: 4px; }
 
 /* ---------- mini player ---------- */
@@ -479,6 +483,11 @@ function renderLibrary() {
   }
   const due = dueIn(shelf.cards);
   if (due) { const b = action(I.wave, 'Test me', `<span class="due">${due} ready to recall</span>`, () => openOver({ test: true })); b.id = 'testAll'; b.style.marginTop = '26px'; body.append(b); }
+  const mine = all.filter(t => t.own?.writing);
+  if (mine.length) {
+    addText(body, 'div', 'label', 'Writing');
+    for (const t of mine) { const b = action(I.chat, t.title, '', () => openText(t.key)); b.classList.add('essay'); b.querySelector('small').textContent = t.notes[0] ? 'Last talked about ' + dayOf(t.notes[0].date).toLowerCase() : 'An essay in progress'; body.append(b); }
+  }
   // All titles, sorted by the viewer's choice (remembered on this device).
   const lab2 = document.createElement('div'); lab2.className = 'label sorthead';
   const lt = document.createElement('span'); lt.textContent = 'All titles';
@@ -494,7 +503,7 @@ function renderLibrary() {
   const grid = document.createElement('div'); grid.className = 'titles';
   const lastPlayed = id => { const p = prog(id); return Math.max(p.pos?.at || 0, ...(p.history || []).map(h => h.end || 0)); };
   const used = t => Math.max(t.added, t.book ? lastPlayed(t.book.id) : 0, ...t.notes.map(n => n.updated || 0)); // listened to, noted or added
-  const sorted = all.sort(
+  const sorted = all.filter(t => !t.own?.writing).sort(
     mode === 'az' ? (a, b) => shortTitle(a.title).localeCompare(shortTitle(b.title), undefined, { sensitivity: 'base' })
     : mode === 'added' ? (a, b) => b.added - a.added
     : (a, b) => used(b) - used(a));
@@ -614,6 +623,7 @@ function renderText() {
   const t = textBy(x => x.key === textOpen.key), el = $('tbody');
   if (!t) return closeText();
   el.replaceChildren();
+  if (t.own?.writing) return renderEssay(t, el);
   addText(el, 'h1', '', shortTitle(t.title));
   addText(el, 'div', 'by', [t.title.includes(':') ? t.title.slice(t.title.indexOf(':') + 1).trim() : '', t.author].filter(Boolean).join(' · '));
   const man = t.book && manifests[t.book.id], chs = chaptersOf(t), playing = t.book && book?.id === t.book.id ? m.sections[idx] : null;
@@ -671,6 +681,80 @@ function renderText() {
       setTimeout(() => s.querySelector('#chIn')?.focus(), 250);
     });
   }
+}
+
+// ---------- something you're writing: your idea, and the pieces collected for it ----------
+const plans = {};
+async function planCall(id, method = 'GET', body) {
+  const r = await fetch(JAPI + '/plans/' + id + q, { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+  if (!r.ok) throw new Error('Couldn’t reach the essay. Try again.');
+  return plans[id] = await r.json();
+}
+// Change the latest version, so a piece sent from elsewhere meanwhile isn't lost.
+async function changePlan(id, fn) { const p = structuredClone(await planCall(id)); fn(p); await planCall(id, 'PUT', p); closeSheet(); renderText(); }
+function renderEssay(t, el) {
+  const id = t.own.id, p = plans[id];
+  addText(el, 'h1', '', t.title); addText(el, 'div', 'by', 'You’re writing this');
+  if (textOpen.plan !== id) { textOpen.plan = id; planCall(id).then(() => { if (textOpen?.plan === id) renderText(); }, x => { if (textOpen?.plan === id && !plans[id]) { addText($('tbody'), 'p', 'err', x.message); textOpen.plan = ''; } }); }
+  const talk = action(I.wave, 'Talk it through', 'Claude has your idea and everything below', () => openOver({ talk: true, source: id, title: t.title })); talk.id = 'essayTalk'; el.append(talk);
+  const n = noteOn(t, '');
+  if (n) el.append(action(I.chat, 'What you’ve said so far', dayOf(n.date), () => openOver({ entry: n.id })));
+  if (!p) return addText(el, 'p', 'secnote', 'Loading…');
+  addText(el, 'div', 'label', 'The idea');
+  const idea = addText(el, 'p', 'idea', p.idea || 'Not written down yet.'); idea.style.marginTop = '10px'; idea.style.marginBottom = '0';
+  addText(el, 'button', 'more', 'Change it').onclick = () => openSheet(s => {
+    s.innerHTML = '<h2>The idea</h2><textarea class="note-in" id="idIn" rows="8"></textarea><p class="err"></p><button class="primary">Save</button>';
+    s.querySelector('#idIn').value = p.idea;
+    s.querySelector('.primary').onclick = () => { const v = s.querySelector('#idIn').value.trim(); changePlan(id, x => { x.idea = v; }).catch(x => { s.querySelector('.err').textContent = x.message; }); };
+  });
+  for (const sec of p.sections) {
+    addText(el, 'div', 'label', sec.title);
+    if (sec.note) addText(el, 'p', 'secnote', sec.note);
+    const ul = addText(el, 'ul', 'rows', '');
+    for (const x of sec.pieces) {
+      const li = document.createElement('li'), b = addText(li, 'button', 'piece' + (x.mine ? ' mine' : ''), '');
+      addText(b, 'span', 'q', x.mine ? x.text : `“${x.text}”`);
+      addText(b, 'small', '', [x.mine ? 'You' : '', x.from].filter(Boolean).join(' · '));
+      if (x.why) addText(b, 'small', '', x.why);
+      b.onclick = () => pieceSheet(id, x, sec.title); ul.append(li);
+    }
+  }
+  addText(el, 'button', 'more', '+ Add a piece').onclick = () => pieceSheet(id, null, p.sections[0]?.title || '');
+}
+function pieceSheet(id, piece, where, from = '') {
+  const secs = plans[id]?.sections.map(s => s.title) || [];
+  openSheet(el => {
+    el.innerHTML = `<h2>${piece ? 'This piece' : 'Add a piece'}</h2><textarea class="note-in" id="pcText" rows="6" placeholder="A quote, or a thought of your own"></textarea><input class="field" id="pcFrom" placeholder="Where it’s from" autocomplete="off"><label class="check"><input type="checkbox" id="pcMine"> These are my own words</label><input class="field" id="pcSec" placeholder="Which part of the essay (optional)" list="pcSecs" autocomplete="off"><datalist id="pcSecs"></datalist><p class="err"></p><button class="primary">Save</button>${piece ? '<button class="more">Remove it</button>' : ''}`;
+    const g = x => el.querySelector('#' + x), fail = x => { el.querySelector('.err').textContent = x.message; };
+    for (const s of secs) g('pcSecs').append(new Option(s));
+    g('pcText').value = piece?.text || ''; g('pcFrom').value = piece?.from || from; g('pcMine').checked = !!piece?.mine; g('pcSec').value = where;
+    const drop = p => { for (const s of p.sections) s.pieces = s.pieces.filter(x => x.id !== piece?.id); };
+    el.querySelector('.primary').onclick = () => {
+      const text = g('pcText').value.trim(), title = g('pcSec').value.trim() || 'To place'; if (!text) return;
+      const next = { ...piece, text, from: g('pcFrom').value.trim(), mine: g('pcMine').checked };
+      changePlan(id, p => {
+        const sec = p.sections.find(s => tkey(s.title) === tkey(title)), i = sec ? sec.pieces.findIndex(x => x.id === piece?.id) : -1;
+        if (i >= 0) { sec.pieces[i] = next; return; }
+        drop(p); if (sec) sec.pieces.push(next); else p.sections.push({ title, pieces: [next] });
+      }).catch(fail);
+    };
+    if (piece) el.querySelector('.more').onclick = () => { if (confirm('Remove this piece from the essay?')) changePlan(id, drop).catch(fail); };
+  });
+}
+function essaySheet() {
+  openSheet(el => {
+    el.innerHTML = '<h2>Something you’re writing</h2><div class="sub">A place to collect quotes and thoughts, and to talk it through.</div><input class="field" id="esTitle" placeholder="Working title" autocomplete="off"><textarea class="note-in" id="esIdea" rows="6" placeholder="The idea, however rough"></textarea><p class="err"></p><button class="primary">Start it</button>';
+    el.querySelector('.primary').onclick = async e => {
+      const title = el.querySelector('#esTitle').value.trim(), idea = el.querySelector('#esIdea').value.trim(), b = e.currentTarget; if (!title) return;
+      if (textBy(t => t.key === tkey(title))) { el.querySelector('.err').textContent = 'There’s already something with that title.'; return; }
+      b.disabled = true;
+      try {
+        const r = await fetch(JAPI + '/sources' + q, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, writing: true, idea }) });
+        const s = await r.json(); if (!r.ok) throw new Error(s.error || 'Couldn’t save that.');
+        shelf = { ...shelf, own: [s, ...shelf.own] }; plans[s.id] = { idea, sections: [] }; closeSheet(); renderLibrary(); openText(tkey(title));
+      } catch (x) { b.disabled = false; el.querySelector('.err').textContent = x.message; }
+    };
+  });
 }
 
 // ---------- the walk: each chapter lives at a place you pass ----------
@@ -818,6 +902,8 @@ $('addBtn').onclick = () => openSheet(el => {
     <div class="upbar" id="upbar" hidden><i></i></div>
     <div class="or">or, for a paper book</div>
     <button class="filebtn" id="paperGo" style="border-style:solid">Just notes, no audio</button>
+    <div class="or">or, for something of your own</div>
+    <button class="filebtn" id="essayGo" style="border-style:solid">Start an essay</button>
     <div class="msg" id="addMsg"></div>`;
   const msg = el.querySelector('#addMsg');
   const find = async () => {
@@ -837,6 +923,7 @@ $('addBtn').onclick = () => openSheet(el => {
   el.querySelector('#findGo').onclick = find;
   el.querySelector('#findIn').onkeydown = e => { if (e.key === 'Enter') find(); };
   el.querySelector('#paperGo').onclick = paperSheet;
+  el.querySelector('#essayGo').onclick = essaySheet;
   el.querySelector('#linkGo').onclick = async () => {
     const v = el.querySelector('#linkIn').value.trim();
     if (!v) return;
