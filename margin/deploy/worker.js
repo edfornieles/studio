@@ -961,12 +961,37 @@ async function followUp(env, L, cardId, answer, audio = []) {
   }
   return { say, entry: conv && { id: conv.id } };
 }
-async function reviewCard(env, L, cardId, answer, audio = []) {
+// ---------- the walk: a memory palace laid along a real route ----------
+// walks.json: {<source id>: {stops: [{place, mood, part}], mix: {<card id>: {right, wrong}}}}. Each chapter lives at one place.
+const walksKey = L => `library/_journal/${L}/walks.json`;
+const getWalks = async (env, L) => (await env.FILES.get(walksKey(L), 'json')) || {};
+const SORT_SCHEMA = { type: 'object', additionalProperties: false, required: ['intent', 'right', 'say'], properties: {
+  intent: { type: 'string', enum: ['answer', 'other', 'stop', 'talk'], description: 'answer = any attempt, including "I don\'t know". other = not an attempt (asking to repeat or what is meant). stop = they want to finish. talk = they want to discuss instead.' },
+  right: { type: 'boolean', description: 'They named the right chapter, or its place on the walk (either is enough).' },
+  say: { type: 'string', description: 'Spoken, 12-40 words. Right: confirm in a word, then one detail that ties the image to its place. Wrong: say where it lives, and the one thing that tells it apart from the chapter they chose. For other: a few words only ("Here it is again."), because the image is then read out again. No praise, no lists.' } } };
+async function sortCard(env, L, cardId, sourceId, answer) {
+  const cards = (await env.FILES.get(`library/_journal/${L}/cards.json`, 'json')) || [], c = cards.find(x => x.id === cardId);
+  const notes = c && await env.FILES.get(`library/_journal/${L}/e/${c.entry}.json`, 'json');
+  if (!notes?.source) throw err('No such card.', 404);
+  const w = (await getWalks(env, L))[sourceId] || { stops: [] }, part = notes.source.part;
+  const data = await claude(env, { model: FAST_MODEL, max_tokens: 800, output_config: { effort: 'low', ...jsonOut(SORT_SCHEMA) },
+    system: 'You run a spoken sorting game for someone whose memories of the chapters of one book are running together. They hear an image and say which chapter it is from, or where it lives on their memory walk. Forgive speech-recognition slips and loose titles ("the driving one").',
+    messages: [{ role: 'user', content: `Book: ${notes.source.title}\nTheir walk:\n${w.stops.map(s => `- ${s.place}${s.mood ? ` (${s.mood})` : ''}: ${s.part}`).join('\n')}\n\nThe image: ${c.image}\nIt belongs to: ${part}\nWhat it stands for: ${c.text}\n\nWhat they said:\n${answer || '(nothing)'}` }] });
+  const g = JSON.parse(textOf(data));
+  if (g.intent === 'answer') {
+    const all = await getWalks(env, L); // as it is now: it may have been edited meanwhile
+    if (all[sourceId]) { const m = ((all[sourceId].mix ||= {})[cardId] ||= { right: 0, wrong: 0 }); m[g.right ? 'right' : 'wrong']++; m.at = Date.now(); m.last = g.right; await env.FILES.put(walksKey(L), JSON.stringify(all)); }
+  }
+  return { intent: g.intent, score: g.right ? 3 : 0, say: g.say };
+}
+
+async function reviewCard(env, L, cardId, answer, audio = [], at = null) {
   const key = `library/_journal/${L}/cards.json`;
   const cards = (await env.FILES.get(key, 'json')) || [];
-  const c = cards.find(x => x.id === cardId);
-  if (!c) throw err('No such card.', 404);
-  const truth = [c.text, c.points?.length ? 'Instances:\n- ' + c.points.join('\n- ') : '', c.mine?.length ? 'Their own link: ' + c.mine.join(' ') : '', c.image ? 'Image: ' + c.image : ''].filter(Boolean).join('\n');
+  const own = cards.find(x => x.id === cardId);
+  if (!own) throw err('No such card.', 404);
+  const c = at?.cue ? { ...own, cue: String(at.cue).slice(0, 600) } : own; // asked from its place on the walk
+  const truth = [at?.part ? `The chapter that lives at this place is "${String(at.part).slice(0, 200)}". Naming it and saying what it is about is the core idea; the parts below are its detail.` : '', c.text, c.points?.length ? 'Instances:\n- ' + c.points.join('\n- ') : '', c.mine?.length ? 'Their own link: ' + c.mine.join(' ') : '', c.image ? 'Image: ' + c.image : ''].filter(Boolean).join('\n');
   const data = await claude(env, { model: FAST_MODEL,
     max_tokens: 1200,
     output_config: { effort: 'low', ...jsonOut(GRADE_SCHEMA) },
@@ -979,7 +1004,7 @@ async function reviewCard(env, L, cardId, answer, audio = []) {
   if (intent !== 'answer') return { intent, say: g.say, card: c, entry: log && { id: log.id } }; // not an answer: no score, schedule unchanged
   const score = Math.max(0, Math.min(3, g.score | 0));
   const step = score === 0 ? 0 : score === 1 ? Math.max(0, (c.step || 0) - 1) : Math.min(INTERVALS.length - 1, (c.step || 0) + (score === 3 ? 2 : 1));
-  Object.assign(c, { step, reps: (c.reps || 0) + 1, last: Date.now(), due: Date.now() + INTERVALS[step] * 86400000 - 3600000, history: [...(c.history || []), { at: Date.now(), score, said: String(answer || '').slice(0, 2000) }].slice(-20) });
+  Object.assign(own, { step, reps: (c.reps || 0) + 1, last: Date.now(), due: Date.now() + INTERVALS[step] * 86400000 - 3600000, history: [...(c.history || []), { at: Date.now(), score, said: String(answer || '').slice(0, 2000) }].slice(-20) });
   await env.FILES.put(key, JSON.stringify(cards));
   if (log) { const t = log.turns.findLast(t => t.role === 'me'); if (t) t.score = score; await env.FILES.put(`library/_journal/${L}/e/${log.id}.json`, JSON.stringify(log)); }
   return { intent, score, say: g.say, ask: g.ask || '', card: c, entry: log && { id: log.id } };
@@ -1036,6 +1061,16 @@ async function journal(req, env, path, L, url, ctx) {
   const base = `library/_journal/${L}/`;
   try {
     if (!parts.length || parts[0] === '') return json((await env.FILES.get(base + 'index.json', 'json')) || []);
+    if (parts[0] === 'walks' && req.method === 'GET') return json(await getWalks(env, L));
+    if (parts[0] === 'walks' && parts[1] && req.method === 'PUT') {
+      const { stops } = await req.json().catch(() => ({}));
+      if (!Array.isArray(stops)) return json({ error: 'stops' }, 400);
+      const all = await getWalks(env, L), id = decodeURIComponent(parts[1]);
+      const clean = stops.slice(0, 40).map(s => ({ place: String(s.place || '').trim().slice(0, 200), mood: String(s.mood || '').trim().slice(0, 300), part: String(s.part || '').trim().slice(0, 200) })).filter(s => s.place && s.part);
+      if (clean.length) all[id] = { ...all[id], stops: clean }; else delete all[id];
+      await env.FILES.put(walksKey(L), JSON.stringify(all));
+      return json(all);
+    }
     if (parts[0] === 'cards') return json((await env.FILES.get(base + 'cards.json', 'json')) || []);
     if (parts[0] === 'a' && parts[1] && /^[a-z0-9-]+\.[a-z0-9]+$/.test(parts[1])) {
       const body = await env.FILES.get(base + 'a/' + parts[1], 'arrayBuffer');
@@ -1162,11 +1197,11 @@ async function journal(req, env, path, L, url, ctx) {
       return new Response((await env.FILES.get(base + 'src/' + parts[1] + '.txt')) || '', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
     }
     if (parts[0] === 'review' && parts[1] && req.method === 'POST') {
-      let answer = '', audio = [];
-      if ((req.headers.get('content-type') || '').startsWith('application/json')) { const b = await req.json().catch(() => ({})); answer = String(b.text || ''); audio = Array.isArray(b.audio) ? b.audio : []; }
+      let answer = '', audio = [], at = null;
+      if ((req.headers.get('content-type') || '').startsWith('application/json')) { const b = await req.json().catch(() => ({})); answer = String(b.text || ''); audio = Array.isArray(b.audio) ? b.audio : []; at = b.at || null; if (b.sort) return json(await sortCard(env, L, parts[1], String(b.sort), answer)); }
       else { const { buf } = await audioIn(req); answer = buf.byteLength > 2000 ? await transcribe(env, buf) : ''; }
       if (url.searchParams.get('follow')) return json({ heard: answer, ...(await followUp(env, L, parts[1], answer, audio)) });
-      return json({ heard: answer, ...(await reviewCard(env, L, parts[1], answer, audio)) });
+      return json({ heard: answer, ...(await reviewCard(env, L, parts[1], answer, audio, at)) });
     }
     if (parts[0] !== 'e') return json({ error: 'unknown' }, 404);
     const [, id, action] = parts;

@@ -103,3 +103,6 @@ npm run test:lab    # the lock-screen test page; needs lab/audio, which is not i
 
 ## Backup
 `journal/backup.gs` runs in the Diary's Google Script project and copies everything to a "Jabber backup" folder in Google Drive each night: a dated zip of the notes, diary, texts and progress, and each recording, audiobook and PDF once. It reads through `/library/_backup` (owner's key, read only; access keys and the Anthropic key are never included). `deploy/restore.py` puts a backup back, showing what would change first.
+
+## The walk
+A book's chapters can be laid along a route the reader knows (`walks.json` in their storage, `/walks` in the Worker): each stop has a place, what it is like there, and a chapter. **Walk it** asks for each chapter from its place and counts as a review of that chapter's route; **Which chapter?** reads out images from the notes to be put back where they live, bringing back the ones last mixed up first. Real places are personal: keep them in storage, never in this repository.

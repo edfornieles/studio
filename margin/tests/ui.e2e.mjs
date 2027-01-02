@@ -36,7 +36,10 @@ function api(key, path, body) {
   if (path.startsWith('/library/_progress')) return {};
   if (path.startsWith('/library/_ai/summaries')) return {};
   if (path === '/library/_journal') return index(entries);
-  if (path === '/library/_journal/cards') return [{ id: 'p1', entry: 'n1', source: 'On Lanterns', cue: 'What do they hide?', due: now - 1 }, { id: 'p2', entry: 'n2', source: 'A Longer Book', cue: 'How does it begin?', due: now - 1 }];
+  if (path === '/library/_journal/cards') return [{ id: 'p1', entry: 'n1', source: 'On Lanterns', cue: 'What do they hide?', due: now - 1 }, { id: 'p2', entry: 'n2', source: 'A Longer Book', cue: 'How does it begin?', kind: 'part', title: 'Setting out', image: 'A door', due: now - 1 }, { id: 'p3', entry: 'n3', source: 'A Longer Book', cue: 'And then?', kind: 'part', title: 'The turn', image: 'A red kite', due: now + 1e9 }];
+  if (path === '/library/_journal/walks') return states[key].walks || {};
+  if (path.startsWith('/library/_journal/walks/')) return states[key].walks = { [path.split('/').pop()]: { stops: body.stops } };
+  if (path.startsWith('/library/_journal/review/')) { sent.push({ path, ...body }); return { intent: 'answer', score: 3, say: 'Yes.' }; }
   if (path === '/library/_journal/sources' && !body) return { own: [...(states[key].added || []), ...own], books: [{ ...src }, { id: 'book:book', title: other.title, author: other.author, book: 'book' }] };
   if (path === '/library/_journal/sources') { const n = { id: 'own' + Date.now(), title: body.title, author: body.author, chars: 0, created: Date.now() }; (states[key].added ||= []).unshift(n); return n; }
   if (path === '/library/_journal/life') return { threads: [{ title: 'The paper', status: 'open', history: [{ note: 'Not started' }] }], experiments: [], people: [] };
@@ -196,6 +199,21 @@ async function run(name, viewport, colorScheme) {
     const b = await j.locator('#vlast').boundingBox(); await page.mouse.move(b.x + 50, b.y + 40); await page.mouse.wheel(0, 3000); await settle(); await shot('17-voice-scrolled');
     assert.ok(await j.evaluate(() => document.querySelector('#vlast .ai').getBoundingClientRect().bottom) <= 670); assert.ok((await j.locator('#vend').boundingBox()).y < 100);
     await j.click('#vend'); await page.evaluate(() => { document.getElementById('journal').style.height = ''; }); await page.setViewportSize(size); await settle();
+  });
+  await step('a walk: lay chapters along places, edit a stop, then walk it or sort images back', async () => {
+    await page.evaluate(() => showTab('library')); await settle(); const st = states[name];
+    st.entries.n3 = { ...st.entries.n2, id: 'n3', title: 'Three', source: { ...st.entries.n2.source, part: 'Three' } }; await page.evaluate(() => loadShelf()); await settle();
+    await page.click('.title-card:has-text("A Longer Book") .tnotes'); await settle(); await page.click('text=+ Lay it out along a walk'); await settle();
+    await page.fill('#wkPlaces', 'The blue gate\n\nThe canal\nThe clock'); await page.click('#sheetBody .primary'); await page.waitForSelector('#stops');
+    assert.equal(await page.locator('#stops li').count(), 3);
+    await page.click('#stops button:has-text("blue gate")'); await settle(); await page.fill('#stMood', 'Freezing'); await page.click('#sheetBody .primary'); await page.waitForSelector('#stops :text("Freezing")'); await shot('18-walk');
+    const play = async id => { await j.evaluate(() => { window.say0 = say; say = async () => {}; }); await page.click(id); await j.waitForFunction(() => V.queue.length); await settle();
+      const r = await j.evaluate(async () => { const cues = V.queue.map(c => c.cue), l = { pieces: [Promise.resolve({ text: 'The one that begins' })] }; for (const _ of cues) await onHeard(l); return { cues, said: V.said, i: V.i }; });
+      await shot('19' + id.slice(1)); await j.evaluate(() => { say = say0; }); await j.click('#vend'); await page.waitForTimeout(700); return r; };
+    const w = await play('#walkIt'); assert.equal(w.cues.length, 2); assert.match(w.cues[0], /You’re at The blue gate\. Freezing\. Which chapter/); assert.match(w.cues[1], /The clock/); assert.equal(w.i, 2);
+    assert.ok(st.sent.find(x => x.at?.part === 'One'));
+    const s = await play('#sortIt'); assert.equal(s.cues.length, 2); assert.match(s.said, /Every one in its place/); assert.ok(st.sent.find(x => x.sort));
+    await page.click('#tclose'); await settle();
   });
   await step('the microphone is asked for once per conversation, and let go at the end', async () => {
     const r = await j.evaluate(async () => {

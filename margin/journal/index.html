@@ -238,7 +238,7 @@ const setCover = on => toJabber({ type: 'cover', on });
 window.jabber = d => { // called straight from the Library's tap, so sound and the microphone may start
   if (d.type === 'open') {
     over = true; document.body.classList.add('over');
-    if (d.test) openVoice('test', d.source || null, d.title || '', { entryOnly: d.entry, start: true });
+    if (d.test) openVoice('test', d.source || null, d.title || '', { entryOnly: d.entry, walk: d.walk, start: true });
     else if (d.entry) openEntry(d.entry, null, 'talk');
     else if (d.part) openEntry(null, { kind: 'notes', source: d.source, part: d.part, title: d.title });
     else openWhole(d.source, d.title);
@@ -806,7 +806,7 @@ const V = { mode: 'talk', source: null, sourceTitle: '', state: 'idle', entryId:
 const orb = $('orb'), voiceOut = $('voiceOut');
 
 function openVoice(mode, source = null, sourceTitle = '', opts = {}) {
-  Object.assign(V, { mode, source, sourceTitle, toNotes: !!opts.toNotes, about: opts.about || null, diaryEntry: !!opts.diaryEntry, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
+  Object.assign(V, { mode, source, sourceTitle, toNotes: !!opts.toNotes, about: opts.about || null, diaryEntry: !!opts.diaryEntry, state: 'idle', entryId: opts.talkId || 'new', greeting: opts.greeting || '', entryOnly: opts.entryOnly || null, walk: opts.walk || null, from: opts.from || null, part: opts.part || '', queue: [], i: 0, scores: [], heard: '', said: '' });
   V.said = opts.greeting || opts.last || ''; // what you're answering
   $('voice').classList.add('open'); setCover(true); document.body.style.overflow = 'hidden';
   renderVoice();
@@ -854,7 +854,7 @@ document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = async () => {
     V.state = 'idle'; if (r?.notes) V.entryOnly = r.notes;
     unlockAudio(); return startTest();
   }
-  if (V.state !== 'idle') { stopListening(true); stopSpeaking(); } Object.assign(V, { mode: b.dataset.vmode, diaryEntry: false, about: b.dataset.vmode === 'test' ? null : V.about, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' }); renderVoice(); });
+  if (V.state !== 'idle') { stopListening(true); stopSpeaking(); } Object.assign(V, { mode: b.dataset.vmode, walk: null, diaryEntry: false, about: b.dataset.vmode === 'test' ? null : V.about, state: 'idle', entryId: 'new', queue: [], i: 0, scores: [], heard: '', said: '' }); renderVoice(); });
 
 const vrate = () => +(store.get('voice-rate') || 1.2);
 const vdepth = () => store.get('voice-depth') || 'quick';
@@ -866,19 +866,19 @@ function renderVoice() {
   $('vdepth').hidden = V.mode === 'test';
   document.querySelectorAll('[data-vmode]').forEach(b => b.classList.toggle('on', b.dataset.vmode === V.mode));
     const due = dueCards().filter(c => V.entryOnly ? c.entry === V.entryOnly : (!V.sourceTitle || c.source === V.sourceTitle)).length;
-  $('vsrc').innerHTML = V.mode === 'test'
+  $('vsrc').innerHTML = V.mode === 'test' && V.walk ? `${V.walk === 'sort' ? 'Which chapter?' : 'Your walk'} · <b>${esc(V.sourceTitle)}</b>` : V.mode === 'test'
     ? `${V.sourceTitle ? 'On <b>' + esc(V.sourceTitle) + '</b>' : 'Everything you’ve kept'} · ${due} due · <button id="vpick">Change</button>`
     : V.diaryEntry ? `About <b>today’s entry</b>` : V.about === 'journal' ? `About <b>your journal</b>` : `About <b>${esc(V.sourceTitle || 'anything')}</b> · <button id="vpick">Change</button>`;
   if ($('vpick')) $('vpick').onclick = () => pickSource(s => { V.source = s?.source || null; V.sourceTitle = s?.title || ''; V.entryId = 'new'; V.queue = []; renderVoice(); });
   orb.className = 'orb ' + V.state;
   orb.innerHTML = V.state === 'speaking' ? I.wave : I.mic;
-  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? 'Done · tap for the next essay' : 'Tap to start', opening: 'Opening the mic…', listening: L?.flux && !L.flux.broken ? 'Listening… I’ll know when you’ve finished' : 'Listening… tap when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
+  $('vstate').textContent = { idle: V.queue.length && V.i >= V.queue.length ? (V.walk ? 'Done · tap to go again' : 'Done · tap for the next essay') : 'Tap to start', opening: 'Opening the mic…', listening: L?.flux && !L.flux.broken ? 'Listening… I’ll know when you’ve finished' : 'Listening… tap when you’re done', thinking: 'Thinking…', speaking: 'Tap to interrupt' }[V.state];
   $('vprog').textContent = V.mode === 'test' && V.queue.length ? `${Math.min(V.i + 1, V.queue.length)} of ${V.queue.length}` : '';
   $('vlast').innerHTML = (V.heard ? `<div class="me">“${esc(V.heard)}”</div>` : '') + (V.said ? `<div class="ai">${esc(V.said)}</div>` : '');
 }
 orb.onclick = () => {
   unlockAudio();
-  if (V.state === 'idle') return V.mode === 'test' ? (V.queue.length && V.i >= V.queue.length ? nextEssay() : startTest()) : listen();
+  if (V.state === 'idle') return V.mode === 'test' ? (V.queue.length && V.i >= V.queue.length && !V.walk ? nextEssay() : startTest()) : listen();
   if (V.state === 'listening') return stopListening(false);
   if (V.state === 'speaking') { vlog('interrupt'); stopSpeaking(); afterSpeech(); }
 };
@@ -1105,8 +1105,9 @@ async function onHeard(l) {
     }
     if (V.mode === 'test') {
       const card = V.queue[V.i];
-      const res = await post(`/review/${card.id}`, { text, audio });
+      const res = await post(`/review/${card.id}`, { text, audio, at: card.at, sort: card.sort });
       if (res.entry?.id) V.entryId = res.entry.id; // the essay's conversation, where this catch-up is kept
+      if (res.intent === 'next_chapter' && V.walk) { V.i++; return continueTest(res.say); } // on to the next stop
       if (res.intent === 'next_chapter') return nextEssay(res.say);
       if (res.intent === 'talk') return switchToTalk(res.say);
       if (res.intent === 'stop') { V.i = V.queue.length; V.after = null; V.said = res.say + (V.scores.length ? ' ' + summaryLine() : ''); renderVoice(); return say(V.said); }
@@ -1221,6 +1222,7 @@ async function fetchJSON(path, blob) {
 }
 function summaryLine() {
   const good = V.scores.filter(s => s >= 2).length;
+  if (V.walk === 'sort') return good === V.scores.length ? 'Every one in its place.' : `${good} of ${V.scores.length} went to the right place. The others will come up first next time.`;
   return good === V.scores.length ? 'You kept every one.' : `You kept ${good} of ${V.scores.length} well. The others will come back sooner.`;
 }
 
@@ -1263,7 +1265,7 @@ const renderHomeQuiet = () => api('/cards').then(c => { cards = c; }).catch(() =
 // After feedback (and any follow-up): the next question, or the end and an offer of the next essay.
 async function continueTest(lead) {
   const next = V.queue[V.i];
-  if (!next) V.nextUp = await nextChapter();
+  if (!next && !V.walk) V.nextUp = await nextChapter();
   V.said = lead + (next ? ` Next. ${next.cue}` : ` That’s all ${V.queue.length}. ${summaryLine()}${V.nextUp ? ` Shall we go on to ${V.nextUp.title}, or talk about this one?` : ''}`);
   if (!next && V.nextUp) V.after = 'ask-next';
   renderVoice();
@@ -1298,7 +1300,9 @@ async function nextEssay(lead = '') {
 }
 // From testing to talking about the same essay, continuing its conversation.
 async function switchToTalk(line) {
-  const ess = V.source && V.part ? { source: V.source, part: V.part } : testEssay();
+  const here = V.walk && index.find(x => x.id === V.queue[Math.min(V.i, V.queue.length - 1)]?.entry)?.source; // on a walk: the chapter at this stop
+  const ess = here ? { source: here.id, part: here.part || '' } : V.source && V.part ? { source: V.source, part: V.part } : testEssay();
+  if (here) { V.walk = null; V.sourceTitle = `${here.title} — ${here.part}`; }
   V.mode = 'talk'; V.after = null; V.follow = null; V.queue = []; V.i = 0;
   if (ess) { V.source = ess.source; V.part = ess.part; }
   index = await api('').catch(() => index);
@@ -1308,10 +1312,32 @@ async function switchToTalk(line) {
   V.said = line; renderVoice();
   return say(line);
 }
+// The walk: each chapter of a book lives at a place you pass. Either walk it in order, or sort loose images back to their places.
+async function walkQueue() {
+  const w = (await api('/walks').catch(() => ({})))[V.source], low = x => String(x || '').toLowerCase();
+  const stops = (w?.stops || []).map(s => ({ ...s, entry: index.find(x => x.kind === 'notes' && x.source?.title === V.sourceTitle && low(x.source?.part) === low(s.part))?.id })).filter(s => s.entry && cards.some(c => c.entry === s.entry));
+  if (V.walk === 'walk') return stops.map(s => {
+    const c = cards.find(c => c.entry === s.entry && c.kind === 'route') || cards.find(c => c.entry === s.entry);
+    const cue = `You’re at ${s.place}. ${s.mood ? s.mood.replace(/([^.!?])$/, '$1.') + ' ' : ''}Which chapter lives here, and what happens in it?`;
+    return { id: c.id, cue, entry: s.entry, at: { cue, part: s.part } };
+  });
+  // the ones you last mixed up first, then the ones you've sorted least; never two from one chapter in a row
+  const mix = w?.mix || {}, rank = c => (mix[c.id]?.last === false ? 0 : 1 + (mix[c.id]?.right || 0)) + Math.random() * .9;
+  let left = stops.flatMap(s => cards.filter(c => c.entry === s.entry && c.kind === 'part' && c.image && low(c.title) !== low(s.part))).map(c => [rank(c), c]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+  const out = [];
+  while (left.length && out.length < 8) { const c = left.find(c => c.entry !== out.at(-1)?.entry) || left[0]; left = left.filter(x => x !== c); out.push({ id: c.id, entry: c.entry, cue: `${c.image.replace(/[.\s]+$/, '')}. Which chapter is that?`, sort: V.source }); }
+  return out;
+}
 async function startTest(lead) {
   V.said = V.said || 'One moment…'; renderVoice();
   cards = await api('/cards').catch(() => cards);
   index = await api('').catch(() => index);
+  if (V.walk) {
+    V.queue = await walkQueue(); V.i = 0; V.scores = []; V.heard = ''; V.after = null; V.nextUp = null; V.follow = null;
+    if (!V.queue.length) { V.said = 'Make notes on a chapter or two first, then there’s something to find along the way.'; renderVoice(); return; }
+    V.said = (V.walk === 'walk' ? `Let’s walk it. ${V.queue.length} stops. ` : 'I’ll give you an image, you tell me where it lives. ') + V.queue[0].cue;
+    renderVoice(); return say(V.said);
+  }
   let pool = cards.filter(c => V.entryOnly ? c.entry === V.entryOnly : (!V.sourceTitle || c.source === V.sourceTitle));
   let due = pool.filter(c => c.due <= Date.now()).sort((a, b) => a.due - b.due);
   let intro;
