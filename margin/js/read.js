@@ -55,8 +55,17 @@ function drawPage() {
   addText(el, 'h1', '', R.part || shortTitle(R.t.title));
   addText(el, 'div', 'by', R.part ? shortTitle(R.t.title) : R.t.author);
   if (!d.paras.length) addText(el, 'p', 'secnote', 'This chapter’s words arrive once it has been narrated.');
-  let at = 0;
-  for (const p of d.paras) { const e = addText(el, 'p', 'para', ''); e.dataset.at = at; e.dataset.len = p.length; fillPara(e); at += p.length + 1; }
+  // Each picture goes after the paragraph that ends nearest its place; one at the very start leads.
+  const ends = []; d.paras.reduce((a, p) => (ends.push(a + p.length), a + p.length + 1), 0);
+  const after = (d.pics || []).map(p => p.at < 20 ? -1 : ends.reduce((b, e, i) => Math.abs(e - p.at) < Math.abs(ends[b] - p.at) ? i : b, 0));
+  const pics = i => (d.pics || []).forEach((p, n) => {
+    if (after[n] !== i) return;
+    const f = addText(el, 'figure', '', ''), im = new Image(p.w, p.h); im.loading = 'lazy'; im.alt = p.caption || 'Picture from the original'; im.src = p.src + q;
+    im.onclick = () => { const b = $('rbig'); b.replaceChildren(im.cloneNode()); b.hidden = false; }; f.append(im); if (p.caption) addText(f, 'figcaption', '', p.caption);
+  });
+  pics(-1);
+  let at = 0, i = 0;
+  for (const p of d.paras) { const e = addText(el, 'p', 'para', ''); e.dataset.at = at; e.dataset.len = p.length; fillPara(e); at += p.length + 1; pics(i++); }
   if (d.i < d.chapters.length - 1) { const b = addText(el, 'button', 'more', 'Next: ' + d.chapters[d.i + 1]); b.id = 'rnext'; b.onclick = () => { keepPlace(); loadPage({ i: d.i + 1 }); }; }
 }
 function fillPara(e) {
@@ -254,6 +263,7 @@ function sendToEssay(text) {
 }
 
 // ---------- the top of the page ----------
+$('rbig').onclick = () => { $('rbig').hidden = true; };
 $('rclose').innerHTML = I.down; $('rclose').onclick = closeReader;
 $('rwhere').onclick = () => { if (R.d?.chapters.length > 1 && !R.rec) openSheet(el => { addText(el, 'h2', '', 'Chapters'); const ul = addText(el, 'ul', 'rows', ''); R.d.chapters.forEach((c, i) => row(ul, { n: i + 1, text: c, cls: i === R.d.i ? 'on' : '', onclick: () => { closeSheet(); keepPlace(); loadPage({ i }); } })); }); };
 const sizes = [16, 18, 20, 23, 26];

@@ -184,18 +184,21 @@ def gutenberg_book(page, item, work):
     return book
 
 
-def url_book(item, work, args):
+def fetch_any(url):
     try:
-        data, ctype = fetch(item["url"])
+        return fetch(url)
     except urllib.error.HTTPError as e:
         if e.code not in (401, 403, 429, 451):
             raise
-        update_note = f"Site refused the download ({e.code}); trying an archived copy"
-        print(f"[{item['id']}] {update_note}", flush=True)
+        print(f"Site refused the download ({e.code}); trying an archived copy", flush=True)
         try:
-            data, ctype = wayback(item["url"])
+            return wayback(url)
         except Exception:
             raise RuntimeError(BLOCKED) from None
+
+
+def url_book(item, work, args):
+    data, ctype = fetch_any(item["url"])
     if "pdf" in ctype or data[:5] == b"%PDF-":
         pdf = work / "source.pdf"
         pdf.write_bytes(data)
@@ -227,6 +230,23 @@ def text_book(item, work):
     book = {"title": title, "author": "", "sections": split_parts(title, text), "notes": []}
     (work / "book.json").write_text(json.dumps(book, ensure_ascii=False))
     return book, None, None
+
+
+def add_pictures(ns, item, book_id):
+    """The article's or PDF's pictures, for reading it on the page. The audiobook never depends on them."""
+    try:
+        import pictures
+        get, put = (lambda k: kv_get(ns, k)), (lambda k, d, t: kv_put(ns, k, d, t))
+        pdf, n = kv_get(ns, f"library/{book_id}/book.pdf"), 0
+        if pdf:
+            with tempfile.TemporaryDirectory() as d:
+                (Path(d) / "book.pdf").write_bytes(pdf)
+                n = pictures.save(book_id, get, put, pdf=Path(d) / "book.pdf")
+        elif item.get("url") and "gutenberg.org" not in item["url"]:
+            n = pictures.save(book_id, get, put, html=fetch_any(item["url"])[0], url=item["url"])
+        print(f"[{item['id']}] {n} picture(s)", flush=True)
+    except Exception as e:
+        print(f"[{item['id']}] no pictures: {e!r}", flush=True)
 
 
 def process(ns, item, args, engine_args):
@@ -287,6 +307,7 @@ def process(ns, item, args, engine_args):
         stop.set()
         if proc.poll() is None:
             proc.terminate()
+    add_pictures(ns, item, book_id)
     # Finished: the book is in the library; the inbox entry is no longer needed.
     time.sleep(2)  # let the last progress write land before deleting the entry
     for ext in (".pdf", ".txt", ".book", ".json"):

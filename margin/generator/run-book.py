@@ -117,6 +117,8 @@ def section_text(sec, figures):
 
 def build_manifest(book, sections, work, voice):
     out = {"title": book["title"], "author": book.get("author", ""), "voice": voice, "sections": [], "notes": book.get("notes", [])}
+    if book.get("source"):
+        out["source"] = book["source"]  # the original's address
     for i, sec in enumerate(sections, 1):
         side = work / f"section-{i:02d}.json"
         entry = {"id": f"s{i:02d}", "title": sec["title"], "pages": sec.get("pages"), "kind": sec.get("kind", "text"), "file": None,

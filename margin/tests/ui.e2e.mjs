@@ -46,7 +46,7 @@ function api(key, path, body, query) {
   }
   if (path.startsWith('/library/_journal/read')) {
     const i = query.get('part') === 'Two' ? 1 : +query.get('i') || 0, st = states[key]; st.marks ||= [];
-    return { title: long.title, chapters: ['One', 'Two', 'Three'], i, paras: i === 2 ? [] : Array.from({ length: 30 }, (_, n) => `Paragraph ${n} of chapter ${i + 1}. It begins here. A door is a fence that opens, and nobody minds it.`), marks: st.marks };
+    return { title: long.title, chapters: ['One', 'Two', 'Three'], i, paras: i === 2 ? [] : Array.from({ length: 30 }, (_, n) => `Paragraph ${n} of chapter ${i + 1}. It begins here. A door is a fence that opens, and nobody minds it.`), marks: st.marks, pics: i ? [] : [{ src: '/lab/cover.png', w: 1400, h: 933, caption: 'The gate', at: 0 }, { src: '/lab/cover.png', w: 933, h: 1400, caption: 'The coat', at: 380 }] };
   }
   if (path.startsWith('/library/_journal/marks')) { const st = states[key]; if (body) st.marks.push(body); else st.marks = st.marks.filter(m => m.id !== query.get('id')); return st.marks; }
   if (path === '/library/_journal/walks') return states[key].walks || {};
@@ -203,6 +203,8 @@ async function run(name, viewport, colorScheme) {
     const st = states[name], pick = (p, a, z) => page.evaluate(([p, a, z]) => { const t = document.querySelectorAll('#rtext .para')[p].firstChild, r = document.createRange(); r.setStart(t, a); r.setEnd(t, z); getSelection().removeAllRanges(); getSelection().addRange(r); }, [p, a, z]);
     await page.click('.title-card:has-text("A Longer Book") .tnotes'); await settle(); await page.click('#readIt'); await page.waitForSelector('#rtext .para'); await settle();
     assert.equal(await top(), 'reader'); assert.equal(await page.textContent('#rtext h1'), 'One'); await shot('20-read');
+    assert.deepEqual(await page.evaluate(() => [...document.getElementById('rtext').children].slice(2, 8).map(e => e.tagName)), ['FIGURE', 'P', 'P', 'P', 'P', 'FIGURE']);
+    await page.click('#rtext figure img'); await page.waitForTimeout(100); assert.ok(await page.isVisible('#rbig img')); await page.keyboard.press('Escape'); assert.ok(!await page.isVisible('#rbig')); assert.equal(await top(), 'reader');
     await pick(1, 34, 38); await page.waitForSelector('#rhl'); await shot('21-selected'); await page.click('#rhl'); // part of two words: whole words are kept
     assert.ok(st.marks.length === 1); assert.match(st.marks[0].text, /^\S.*\S$/); assert.equal(await page.textContent('#rtext mark'), st.marks[0].text);
     await pick(2, 42, 60); await page.click('#rnote'); await page.fill('#rnIn', 'Like the fence idea.'); await page.click('#sheetBody .primary'); await page.waitForSelector('text=Saved with your notes.'); await settle();

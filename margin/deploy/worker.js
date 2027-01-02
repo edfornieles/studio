@@ -649,9 +649,13 @@ async function readable(env, L, id, want) {
     const man = await env.FILES.get(`library/${src.book}/manifest.json`, 'json'), secs = (man?.sections || []).filter(s => s.kind !== 'notes');
     const i = pick(secs.map(s => s.title)), sec = secs[i];
     const raw = sec && await env.FILES.get(`library/${src.book}/text/${sec.id}.txt`);
-    const head = { title: src.title, author: src.author, chapters: secs.map(s => clean(s.title)), i };
+    const head = { title: src.title, author: src.author, chapters: secs.map(s => clean(s.title)), i, pics: [] };
     if (!raw) return { ...head, paras: [], waiting: true };
-    const text = dropTitle(raw, clean(sec.title)), k = `library/_read/${src.book}/${sec.id}.json`, old = await env.FILES.get(k, 'json');
+    const text = dropTitle(raw, clean(sec.title)), cut = flat(raw).length - text.length;
+    // Pictures from the original (generator/pictures.py), each with its place in the text.
+    head.pics = ((await env.FILES.get(`library/${src.book}/pictures.json`, 'json')) || []).filter(p => p.sec === sec.id)
+      .map(p => ({ src: `/library/${src.book}/${p.file}`, w: p.w, h: p.h, caption: p.caption || '', at: Math.max(0, p.at - cut) }));
+    const k = `library/_read/${src.book}/${sec.id}.json`, old = await env.FILES.get(k, 'json');
     if (old && old.paras.join(' ') === text) return { ...head, paras: old.paras };
     const { paras, sure } = await layOut(env, text);
     if (paras.join(' ') !== text) return { ...head, paras: [text] };
@@ -1646,7 +1650,7 @@ export default {
     if (!body) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } });
 
     const ext = path.split('.').pop();
-    const cache = path.startsWith('/library/') ? (ext === 'mp3' ? 'private, max-age=86400' : 'no-cache, private')
+    const cache = path.startsWith('/library/') ? (ext === 'mp3' || ext === 'jpg' ? 'private, max-age=86400' : 'no-cache, private')
       : ext === 'mp3' || ext === 'png' ? 'public, max-age=86400' : 'no-cache';
     return serveBytes(req, body, TYPES[ext] || 'application/octet-stream', cache, setCookie);
   },

@@ -34,7 +34,7 @@ if [ ! -s key ]; then
 fi
 
 say "1/3 Getting the narrator…"
-for f in generator/process-inbox.py generator/run-book.py generator/generate.py generator/tts_engines.py generator/requirements.txt generator/pdf-to-book.mjs js/extract.js; do
+for f in generator/process-inbox.py generator/pictures.py generator/run-book.py generator/generate.py generator/tts_engines.py generator/requirements.txt generator/pdf-to-book.mjs js/extract.js; do
   curl -fsS -A "$UA" "$SITE/$f" -o "app/$f"; done
 curl -fsS -A "$UA" "$SITE/generator/deploy.py" -o app/deploy/deploy.py
 echo '{"type":"module"}' > app/package.json
