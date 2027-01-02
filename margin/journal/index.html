@@ -62,6 +62,7 @@ body.over .home { visibility: hidden; }
 .msg-ai, .msg-me { max-width: 88%; padding: 10px 13px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
 .msg-ai { align-self: flex-start; padding: 4px 0; font-family: var(--sans); font-size: 16px; }
 .msg-me { align-self: flex-end; background: var(--ink); color: var(--bg); }
+.onq { display: block; font-size: 13px; opacity: .7; border-left: 3px solid currentColor; padding-left: 8px; margin-bottom: 8px; quotes: none; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .msg-me .acts { display: flex; gap: 14px; margin-top: 6px; font-size: 12px; font-weight: 700; opacity: .7; }
 .msg-me .acts button { display: inline-flex; align-items: center; gap: 4px; }
 .msg-me .acts svg { width: 12px; height: 12px; }
@@ -439,7 +440,7 @@ function openEntry(id, newDraft, page) {
       entry = e; busy = '';
       if (e.kind === 'notes' && e.turns.some(t => t.role === 'me' && t.text)) { etab = page || 'talk'; loadTalk(); }
       renderEntry();
-      if (e.kind === 'notes' && (e.parts || []).length === 0) autoChunk();
+      if (e.kind === 'notes' && (!(e.parts || []).length || e.partsAt)) autoChunk(); // also after notes made while reading
     }).catch(e => { busy = ''; lastErr = { message: e.message }; renderEntry(); });
   }
 }
@@ -554,7 +555,7 @@ function renderEntry() {
     const audio = (t.audio || []).length;
     const norm = x => String(x).replace(/\s+/g, ' ').trim();
     const shown = t.paras?.list && norm(t.paras.list.join(' ')) === norm(t.text) ? t.paras.list.join('\n\n') : t.text; // paragraphs, same words
-    html += `<div class="msg-me">${esc(shown || (audio ? '(no words heard)' : ''))}<div class="acts">${audio ? `<button data-play="${i}">${playing === i ? I.pause : I.play}${playing === i ? 'Pause' : 'Listen'}</button>` : ''}<button data-edit="${i}">Fix text</button>${e && !e.source?.writing ? `<button data-essay="${i}">Use in an essay</button>` : ''}</div></div>`;
+    html += `<div class="msg-me">${t.quote ? `<q class="onq">${esc(t.quote)}</q>` : ''}${esc(shown || (audio ? '(no words heard)' : ''))}<div class="acts">${audio ? `<button data-play="${i}">${playing === i ? I.pause : I.play}${playing === i ? 'Pause' : 'Listen'}</button>` : ''}<button data-edit="${i}">Fix text</button>${e && !e.source?.writing ? `<button data-essay="${i}">Use in an essay</button>` : ''}</div></div>`;
   });
   if (busy) html += `<div class="typing">${esc(busy)}</div>`;
   else if (e && !notes && turns.some(t => t.role === 'claude')) html += `<button class="contvoice" id="contvoice">${I.wave}<span>Talk it through out loud</span></button>`;

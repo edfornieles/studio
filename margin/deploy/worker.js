@@ -615,6 +615,65 @@ async function paragraphs(env, text) {
   return { paras: same ? paras : [String(text).replace(/\s+/g, ' ').trim()], byClaude: !!starts };
 }
 
+// ---------- reading a text on the page ----------
+// Narrated text is kept as one long run, so its paragraphs are chosen once per chapter, between sentences
+// (the words never change), and kept in library/_read/. Highlights are {id, part, start, end, text}, counted
+// in characters from the start of the chapter, with one space between paragraphs.
+async function layOut(env, text) {
+  const ss = sentencesOf(text), CHUNK = 90, parts = [];
+  for (let i = 0; i < ss.length; i += CHUNK) parts.push(ss.slice(i, i + CHUNK));
+  let sure = true;
+  const starts = (await Promise.all(parts.map(async (p, n) => {
+    let s;
+    try {
+      const data = await claude(env, { model: FAST_MODEL, max_tokens: 4000, output_config: { effort: 'low', ...jsonOut(PARA_SCHEMA) },
+        system: 'A published text has lost its paragraph breaks. Say where its paragraphs most likely began, the way its author or editor would have set it: where the subject, scene, speaker or step of the argument changes, usually every 3 to 7 sentences, and on each new speaker in dialogue. You only choose where paragraphs start; you never change, add or remove words.',
+        messages: [{ role: 'user', content: p.map((x, i) => `[${i}] ${x}`).join('\n') }] });
+      s = JSON.parse(textOf(data)).starts;
+    } catch { sure = false; s = ruleBreaks(p); }
+    return s.filter(i => Number.isInteger(i) && i >= 0 && i < p.length && (i || !n)).map(i => i + n * CHUNK);
+  }))).flat();
+  const at = [...new Set([0, ...starts])].sort((a, b) => a - b);
+  return { paras: at.map((st, k) => ss.slice(st, at[k + 1] ?? ss.length).join(' ')), sure };
+}
+const flat = x => String(x || '').replace(/\s+/g, ' ').trim();
+const plainKey = x => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// The chapter's own title, when the text opens with it (it is the heading on the page).
+const dropTitle = (text, title) => { const t = flat(text), n = flat(title).length; for (const end of [n + 1, n]) if (n && plainKey(t.slice(0, end)) === plainKey(title)) return t.slice(end).trim(); return t; };
+async function readable(env, L, id, want) {
+  const pick = names => Math.min(Math.max(0, typeof want === 'string' ? names.findIndex(t => plainKey(t) === plainKey(want)) : want), Math.max(0, names.length - 1));
+  const src = await resolveSource(env, L, id);
+  if (!src || src.writing) throw err('No such text.', 404);
+  const clean = x => String(x || '').replace(/[\x00-\x1f]+/g, ' ').trim();
+  if (src.book) {
+    const man = await env.FILES.get(`library/${src.book}/manifest.json`, 'json'), secs = (man?.sections || []).filter(s => s.kind !== 'notes');
+    const i = pick(secs.map(s => s.title)), sec = secs[i];
+    const raw = sec && await env.FILES.get(`library/${src.book}/text/${sec.id}.txt`);
+    const head = { title: src.title, author: src.author, chapters: secs.map(s => clean(s.title)), i };
+    if (!raw) return { ...head, paras: [], waiting: true };
+    const text = dropTitle(raw, clean(sec.title)), k = `library/_read/${src.book}/${sec.id}.json`, old = await env.FILES.get(k, 'json');
+    if (old && old.paras.join(' ') === text) return { ...head, paras: old.paras };
+    const { paras, sure } = await layOut(env, text);
+    if (paras.join(' ') !== text) return { ...head, paras: [text] };
+    if (sure) await env.FILES.put(k, JSON.stringify({ paras }));
+    return { ...head, paras };
+  }
+  const text = (await env.FILES.get(`library/_journal/${L}/src/${src.id}.txt`)) || '', chs = (await ownSources(env, L)).find(x => x.id === src.id)?.chapters || [];
+  const i = pick(chs.map(c => c.title)), ch = chs[i];
+  const paras = [];
+  for (const p of (ch ? text.slice(ch.start, ch.end) : text).split(/\n\s*\n/).map(flat).filter(Boolean)) {
+    // a page break in the middle of a sentence isn't a paragraph
+    if (paras.length && /[\p{Ll},;–—-]$/u.test(paras.at(-1)) && /^\p{Ll}/u.test(p)) paras[paras.length - 1] += ' ' + p; else paras.push(p);
+  }
+  if (paras.length > 1 && plainKey(paras[0]) === plainKey(ch?.title || src.title)) paras.shift();
+  return { title: src.title, author: src.author, chapters: chs.length ? chs.map(c => clean(c.title)) : [src.title], i, paras, ...(paras.length ? {} : { waiting: true }) };
+}
+// Kept by title, as an audiobook and an uploaded text of the same title are one text in the Library.
+const marksKey = (L, src) => `library/_journal/${L}/marks/${encodeURIComponent(plainKey(src.title)).slice(0, 300)}.json`;
+const getMarks = async (env, L, id) => { const src = await resolveSource(env, L, id); return (src && await env.FILES.get(marksKey(L, src), 'json')) || []; };
+// What they said, with the passage they were pointing at.
+const saidOf = t => (t.quote ? `[On the passage “${t.quote}”] ` : '') + (t.text || '');
+
 // Long spoken turns get paragraph breaks for reading (the words themselves never change).
 async function paraTurns(env, e) {
   for (const t of e.turns) {
@@ -649,7 +708,7 @@ async function journalReply(env, L, e) {
   const isJ = (e.kind || 'journal') === 'journal';
   const lifeTxt = isJ ? lifeSummary(await getLife(env, L).catch(() => ({ threads: [], experiments: [], people: [] }))) : '';
   const [recentDiary, refs] = isJ ? await Promise.all([diaryRecent(env, L).catch(() => ''), diaryRefs(env, L, e.turns.filter(t => t.role === 'me').map(t => t.text).join(' '), 4, 0.55, 3).catch(() => '')]) : ['', ''];
-  const convo = e.turns.map(t => ({ role: t.role === 'claude' ? 'assistant' : 'user', content: t.text || '(silence)' }));
+  const convo = e.turns.map(t => ({ role: t.role === 'claude' ? 'assistant' : 'user', content: saidOf(t) || '(silence)' }));
   // The API needs alternating turns starting with the user; merge any runs.
   const msgs = [];
   for (const m of convo) { if (msgs.length && msgs.at(-1).role === m.role) msgs.at(-1).content += '\n\n' + m.content; else msgs.push({ ...m }); }
@@ -816,10 +875,11 @@ async function sourceContext(env, L, source, limit = 150000) {
 async function notesOn(env, L, sourceId, except, part) {
   const idx = (await env.FILES.get(`library/_journal/${L}/index.json`, 'json')) || [];
   const same = x => (x.source?.part || '').toLowerCase() === String(part || '').toLowerCase();
+  const marks = (await getMarks(env, L, sourceId)).filter(m => !part || plainKey(m.part) === plainKey(part)).slice(-60);
   const ids = idx.filter(x => x.source?.id === sourceId && x.id !== except && x.kind !== 'talk').sort((a, b) => same(b) - same(a)).slice(0, 12).map(x => x.id);
   const es = await Promise.all(ids.map(id => env.FILES.get(`library/_journal/${L}/e/${id}.json`, 'json')));
-  return es.filter(Boolean).map(e => `--- Notes, ${e.date.slice(0, 10)}${e.title ? ' (' + e.title + ')' : ''} ---\n` + e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n')
-    + ((e.parts || []).length ? '\nParts:\n' + e.parts.map((p, n) => `${n + 1}. ${p.title}: ${p.points.join(' ')}${p.mine.length ? ' (his link: ' + p.mine.join(' ') + ')' : ''}`).join('\n') : '')).join('\n\n');
+  return [marks.length ? `--- Passages they highlighted while reading ---\n${marks.map(m => `- “${m.text}”${m.part && !part ? ` (${m.part})` : ''}`).join('\n')}` : '', ...es.filter(Boolean).map(e => `--- Notes, ${e.date.slice(0, 10)}${e.title ? ' (' + e.title + ')' : ''} ---\n` + e.turns.filter(t => t.role === 'me').map(saidOf).join('\n')
+    + ((e.parts || []).length ? '\nParts:\n' + e.parts.map((p, n) => `${n + 1}. ${p.title}: ${p.points.join(' ')}${p.mine.length ? ' (his link: ' + p.mine.join(' ') + ')' : ''}`).join('\n') : ''))].filter(Boolean).join('\n\n');
 }
 
 const PARTS_SCHEMA = {
@@ -848,7 +908,7 @@ const PARTS_SCHEMA = {
 
 async function makeParts(env, L, e, instruction) {
   const old = e.parts || [];
-  const notes = e.turns.filter(t => t.role === 'me').map(t => t.text).join('\n\n');
+  const notes = e.turns.filter(t => t.role === 'me').map(saidOf).join('\n\n');
   if (notes.length < 200) throw err('Add a bit more to these notes first.', 400);
   const ctx = await sourceContext(env, L, e.source, 120000);
   const src = e.source ? `${e.source.title}${e.source.author ? ' by ' + e.source.author : ''}${e.source.part ? ' — ' + e.source.part : ''}` : 'unknown source';
@@ -1112,6 +1172,26 @@ async function journal(req, env, path, L, url, ctx) {
   const base = `library/_journal/${L}/`;
   try {
     if (!parts.length || parts[0] === '') return json((await env.FILES.get(base + 'index.json', 'json')) || []);
+    if (parts[0] === 'read' && req.method === 'GET') {
+      const id = url.searchParams.get('source') || '', part = url.searchParams.get('part');
+      let want = +url.searchParams.get('i') || 0;
+      if (part) want = part; // by name
+      const [r, marks] = await Promise.all([readable(env, L, id, want), getMarks(env, L, id)]);
+      return json({ ...r, marks });
+    }
+    if (parts[0] === 'marks' && ['POST', 'DELETE'].includes(req.method)) {
+      const id = url.searchParams.get('source') || '';
+      const src = await resolveSource(env, L, id); if (!src) return json({ error: 'No such text.' }, 404);
+      let all = await getMarks(env, L, id);
+      if (req.method === 'DELETE') all = all.filter(m => m.id !== url.searchParams.get('id'));
+      else {
+        const b = await req.json().catch(() => ({})), m = { id: /^[a-z0-9]+$/.test(b.id || '') ? b.id : newId(), part: String(b.part || '').slice(0, 200), start: +b.start, end: +b.end, text: flat(b.text).slice(0, 4000), at: Date.now() };
+        if (!(m.start >= 0 && m.end > m.start && m.text)) return json({ error: 'bad mark' }, 400);
+        all = [...all.filter(x => x.id !== m.id && !(x.part === m.part && x.start >= m.start && x.end <= m.end)), m].slice(-2000); // a wider one replaces those inside it
+      }
+      await env.FILES.put(marksKey(L, src), JSON.stringify(all));
+      return json(all);
+    }
     if (parts[0] === 'essays') { // for journal/essays.gs, which keeps a Google document per essay
       const own = (await ownSources(env, L)).filter(s => s.writing);
       if (req.method === 'PUT' && parts[1]) {
@@ -1312,15 +1392,15 @@ async function journal(req, env, path, L, url, ctx) {
       catch (x) { text = ''; e.lastError = 'Transcription failed: ' + x.message; }
       const last = e.turns.at(-1);
       if (url.searchParams.get('cont') && last && last.role === 'me') { last.text = [last.text, text].filter(Boolean).join(' '); last.audio.push(file); }
-      else e.turns.push({ role: 'me', text, audio: [file], at: Date.now() });
+      else { const quote = flat(url.searchParams.get('quote')).slice(0, 2000); e.turns.push({ role: 'me', text, audio: [file], at: Date.now(), ...(quote ? { quote } : {}) }); }
       await saveEntry(env, L, e);
       return json(e);
     }
     if (action === 'text' && req.method === 'POST') {
-      const { text = '', kind, source, part } = await req.json().catch(() => ({}));
+      const { text = '', kind, source, part, quote } = await req.json().catch(() => ({}));
       if (!text.trim()) return json({ error: 'Nothing written.' }, 400);
       const e = await loadEntry(env, L, id, { kind, source, part });
-      e.turns.push({ role: 'me', text: text.trim().slice(0, 50000), audio: [], at: Date.now() });
+      e.turns.push({ role: 'me', text: text.trim().slice(0, 50000), audio: [], at: Date.now(), ...(quote ? { quote: flat(quote).slice(0, 2000) } : {}) });
       await saveEntry(env, L, e);
       return json(e);
     }

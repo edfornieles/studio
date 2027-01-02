@@ -9,6 +9,7 @@ A personal audiobook library and journal at **https://jabber.edfornieles.com**, 
 | `index.html` | Library, each text's page (chapters and notes), and the player. Owns the audio and the mini player |
 | `journal/index.html` | The diary, plus the notes page and voice screen the Library opens. Runs in an iframe inside `index.html` |
 | `ui.css` | Colours, type and parts shared by both pages |
+| `js/read.js` | The Read page: a text on the page, with highlights and notes made on a passage |
 | `js/theme.js` | Light by default; Light / Dark / Auto is in Settings, kept per device |
 | `deploy/worker.js` | The Cloudflare Worker: files, access key, progress sync, inbox, summaries, and everything the Journal does with Claude |
 | `deploy/deploy.py` | Uploads the files and the Worker |
@@ -23,6 +24,7 @@ No build step. How the two pages talk is under "Journal" at the end of `index.ht
 
 ## How it fits together
 - **Library**: everything you read, with audio or without (an outlined cover). An audiobook and an uploaded text with the same title count as one text. "Notes" under a cover, or in the player, opens the text's page: every chapter with its notes, parts and what's due. A single essay goes straight to its one set of notes. "Test me" at the top covers everything due.
+- **Read**: in the player and on a text's page. Select a passage to highlight it, write or record a note on it, or send it to an essay. Notes join the others on that text or chapter, with the passage; highlights are kept in `library/_journal/<who>/marks/` and Claude sees them when you talk. Narrated texts have no paragraph breaks, so Claude chooses them once per chapter (the words never change) and they're kept in `library/_read/`.
 - **Notes**: each set has the conversation (Talk), the Parts it was sorted into for recall, and My notes. Ending a conversation adds what you said to the notes and redoes the parts.
 - **Test me** asks about parts when they fall due (1, 3, 7, 16, 35, 90, 180 days).
 - **Journal**: only the diary. Talk or write; Claude answers. Entries are copied to the Diary document in paragraphs, never reworded. "Look back together" talks across all of it, and Claude still knows your notes.

@@ -28,7 +28,7 @@ const makeEntries = () => ({
 const states = {}; // one journal per run, by access key
 
 const index = entries => Object.values(entries).map(e => ({ id: e.id, kind: e.kind, source: e.source || null, date: e.date, title: e.title, preview: e.parts ? e.parts.map(p => p.title).join(' · ') : e.turns[0].text.slice(0, 90), parts: (e.parts || []).length, updated: e.updated }));
-function api(key, path, body) {
+function api(key, path, body, query) {
   const { entries, sent } = states[key] ||= { entries: makeEntries(), sent: [] };
   if (path === '/library/index.json') return { books: [essay, other] };
   let m = path.match(/^\/library\/(essay|book)\/manifest\.json$/); if (m) return manifests[m[1]];
@@ -43,6 +43,11 @@ function api(key, path, body) {
     if (body) { const s = p.sections.find(s => s.title === 'To place') || (p.sections.push({ title: 'To place', pieces: [] }), p.sections.at(-1)); s.pieces.push({ id: 'x' + s.pieces.length, ...body }); }
     return p;
   }
+  if (path.startsWith('/library/_journal/read')) {
+    const i = query.get('part') === 'Two' ? 1 : +query.get('i') || 0, st = states[key]; st.marks ||= [];
+    return { title: long.title, chapters: ['One', 'Two', 'Three'], i, paras: i === 2 ? [] : Array.from({ length: 30 }, (_, n) => `Paragraph ${n} of chapter ${i + 1}. It begins here. A door is a fence that opens, and nobody minds it.`), marks: st.marks };
+  }
+  if (path.startsWith('/library/_journal/marks')) { const st = states[key]; if (body) st.marks.push(body); else st.marks = st.marks.filter(m => m.id !== query.get('id')); return st.marks; }
   if (path === '/library/_journal/walks') return states[key].walks || {};
   if (path.startsWith('/library/_journal/walks/')) return states[key].walks = { [path.split('/').pop()]: { stops: body.stops } };
   if (path.startsWith('/library/_journal/review/')) { sent.push({ path, ...body }); return { intent: 'answer', score: 3, say: 'Yes.' }; }
@@ -52,6 +57,8 @@ function api(key, path, body) {
   if (path === '/library/_journal/letter') return { latest: { week: '2026-12-27', text: 'Dear you.\n\nA week.' }, due: '2026-12-27' };
   m = path.match(/^\/library\/_journal\/e\/(\w+)(?:\/(\w+))?$/);
   if (m && !m[2]) return entries[m[1]];
+  if (m?.[2] === 'audio') { sent.push({ audio: true, ...Object.fromEntries(query) }); entries[m[1]].turns.push({ role: 'me', text: 'Spoken over the page.', audio: ['a.webm'], quote: query.get('quote') }); return entries[m[1]]; }
+  if (m?.[2] === 'text' && entries[m[1]]) { entries[m[1]].turns.push({ role: 'me', text: body.text, quote: body.quote, audio: [] }); return entries[m[1]]; }
   if (m?.[2] === 'text') return entries.n9 = { id: 'n9', kind: 'notes', source: { ...long, part: 'Two' }, date: iso(0), updated: Date.now(), title: 'Two', keepers: [], turns: [{ role: 'me', text: body.text, audio: [] }] };
   if (m?.[2] === 'reply') { entries.n9.turns.push({ role: 'claude', text: 'What did the second one change?' }); return entries.n9; }
   if (m?.[2] === 'parts') return new Promise(r => setTimeout(() => { entries.n9.parts = entries.n2.parts; entries.n9.partsAt = 1; r(entries.n9); }, 1500)); // sorting takes a while
@@ -69,7 +76,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST') { (spoken[url.searchParams.get('key')] ||= []).push(JSON.parse(body).text); return res.end(w); }
     w.writeUInt32LE(8e6, 40); return void res.write(w);
   }
-  const data = await api(url.searchParams.get('key'), path, /^[{[]/.test(body) ? JSON.parse(body) : '');
+  const data = await api(url.searchParams.get('key'), path, /^[{[]/.test(body) ? JSON.parse(body) : '', url.searchParams);
   if (data) { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(data)); }
   try { const f = path.endsWith('/') ? path + 'index.html' : path; const b = await readFile(new URL('.' + f, root)); res.setHeader('content-type', types[f.split('.').pop()] || 'application/octet-stream'); res.end(b); }
   catch { res.statusCode = 404; res.end(); }
@@ -90,7 +97,7 @@ async function run(name, viewport, colorScheme) {
   const playerOpen = () => page.evaluate(() => document.getElementById('player').classList.contains('open'));
   const journalOpen = () => page.evaluate(() => !document.getElementById('journal').hidden);
   // what's on top in the middle of the screen
-  const top = () => page.evaluate(() => { const e = document.elementFromPoint(innerWidth / 2, 60); return (e.closest('#journal, #player, #tpage, #home') || document.getElementById('home')).id; });
+  const top = () => page.evaluate(() => { const e = document.elementFromPoint(innerWidth / 2, 60); return (e.closest('#journal, #player, #reader, #tpage, #home') || document.getElementById('home')).id; });
   await step('light by default; Settings changes both pages', async () => {
     const looks = () => Promise.all([page, j].map(f => f.evaluate(() => getComputedStyle(document.body).backgroundColor)));
     const light = 'rgb(250, 250, 250)', dark = 'rgb(11, 11, 11)', other = colorScheme === 'dark' ? dark : light;
@@ -190,6 +197,27 @@ async function run(name, viewport, colorScheme) {
     await j.evaluate(() => { window.listen0 = listen; listen = () => {}; }); await page.click('#essayTalk'); await settle();
     assert.deepEqual(await j.evaluate(() => [V.mode, V.sourceTitle, V.toNotes]), ['talk', 'On Fences', true]); await j.evaluate(() => { listen = listen0; });
     await j.click('#vend'); await page.waitForTimeout(700); assert.equal(await top(), 'tpage'); await page.click('#tclose'); await settle();
+  });
+  await step('reading: highlight, write and record on a passage, and find your place again', async () => {
+    const st = states[name], pick = (p, a, z) => page.evaluate(([p, a, z]) => { const t = document.querySelectorAll('#rtext .para')[p].firstChild, r = document.createRange(); r.setStart(t, a); r.setEnd(t, z); getSelection().removeAllRanges(); getSelection().addRange(r); }, [p, a, z]);
+    await page.click('.title-card:has-text("A Longer Book") .tnotes'); await settle(); await page.click('#readIt'); await page.waitForSelector('#rtext .para'); await settle();
+    assert.equal(await top(), 'reader'); assert.equal(await page.textContent('#rtext h1'), 'One'); await shot('20-read');
+    await pick(1, 34, 38); await page.waitForSelector('#rhl'); await shot('21-selected'); await page.click('#rhl'); // part of two words: whole words are kept
+    assert.ok(st.marks.length === 1); assert.match(st.marks[0].text, /^\S.*\S$/); assert.equal(await page.textContent('#rtext mark'), st.marks[0].text);
+    await pick(2, 42, 60); await page.click('#rnote'); await page.fill('#rnIn', 'Like the fence idea.'); await page.click('#sheetBody .primary'); await page.waitForSelector('text=Saved with your notes.'); await settle();
+    assert.equal(st.entries.n2.turns.at(-1).text, 'Like the fence idea.'); assert.ok(st.entries.n2.turns.at(-1).quote.includes('fence')); await page.waitForFunction(() => document.querySelectorAll('#rtext mark').length === 2);
+    await page.click('#rtext mark'); await settle(); await shot('22-mark'); await page.click('#sheetBody button:has-text("Record")'); await page.waitForSelector('#rdone'); await page.waitForTimeout(1300); await shot('23-recording');
+    await page.click('#rdone'); await page.waitForSelector('text=Spoken over the page.'); assert.equal(st.sent.find(x => x.audio).quote, st.marks[0].text);
+    await page.click('#rtext mark'); await settle(); await page.click('text=Remove the highlight'); await settle(); assert.equal(await page.locator('#rtext mark').count(), 1);
+    await pick(3, 42, 60); await page.click('#ressay'); await settle(); await page.click('#sheetBody .rows button'); await page.waitForSelector('text=under “To place”');
+    await page.click('#rnotes'); await settle(); assert.equal(await top(), 'journal'); await j.click('[data-etab=notes]'); await settle(); await shot('24-noted'); assert.ok(await j.locator('.onq').count() >= 2); await j.click('#close'); await page.waitForTimeout(700); assert.equal(await top(), 'reader');
+    await page.click('#rwhere'); await settle(); await page.click('#sheetBody button:has-text("Two")'); await page.waitForSelector('#rtext h1:text("Two")'); await settle();
+    await page.evaluate(() => { document.getElementById('rscroll').scrollTop = 700; }); await settle(); const was = await page.evaluate(() => { keepPlace(); return store.get('jabber-read')[R.t.key]; });
+    await page.click('#rclose'); await settle(); assert.equal(await top(), 'tpage'); await page.click('#readIt'); await page.waitForSelector('#rtext h1:text("Two")'); await settle();
+    assert.ok(Math.abs(await page.evaluate(() => document.getElementById('rscroll').scrollTop) - 700) < 60); assert.ok(was.at > 0);
+    await page.click('#rsize'); await page.evaluate(() => loadPage({ i: 2 })); await page.waitForSelector('text=arrive once it has been narrated'); await page.keyboard.press('Escape'); await settle(); assert.equal(await top(), 'tpage');
+    await page.click('#tclose'); await settle();
+    await page.click('.title-card:has-text("On Lanterns") .go'); await settle(); await page.click('#readBtn'); await settle(); assert.equal(await top(), 'reader'); await page.click('#rclose'); await settle(); assert.equal(await top(), 'player'); await page.click('#close'); await settle();
   });
   await step('Test me opens over the Library and closes back to it', async () => {
     await page.click('#testAll'); await j.waitForSelector('text=2 to recall today'); await settle(); await shot('11-test');

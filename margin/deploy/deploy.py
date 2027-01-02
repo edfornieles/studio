@@ -17,7 +17,7 @@ NAME = "jabber"
 HOST = "jabber.edfornieles.com"
 API = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}"
 ROOT = Path(__file__).resolve().parent.parent
-INCLUDE = ["index.html", "ui.css", "manifest.webmanifest", "js/theme.js", "js/pdf.js", "js/extract.js", "generator", "lab", "listen", "journal"]
+INCLUDE = ["index.html", "ui.css", "manifest.webmanifest", "js/theme.js", "js/read.js", "js/pdf.js", "js/extract.js", "generator", "lab", "listen", "journal"]
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "proxy-injected")
 # An installed narrator (generator/install.sh) has no Cloudflare access. It goes through the
 # Worker with its own key, which only opens the inbox and the audiobooks.

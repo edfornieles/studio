@@ -126,6 +126,24 @@ body.covered .mini { display: none; }
 .panel-text { margin: 14px 0 0; padding: 14px 16px; background: var(--surface); font: 15px/1.55 var(--sans); white-space: pre-wrap; }
 .panel-text small { display: block; font: 700 11px/1.3 var(--sans);   color: var(--accent); margin-bottom: 6px; }
 
+/* ---------- reading ---------- */
+.reader { position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction: column; transform: translateY(100%); visibility: hidden; transition: transform .32s cubic-bezier(.2, .8, .2, 1), visibility 0s .32s; z-index: 6; padding-top: env(safe-area-inset-top); }
+.reader.open { transform: none; visibility: visible; transition: transform .32s cubic-bezier(.2, .8, .2, 1); }
+.reader .ptop, .rbar, .rsay { width: 100%; max-width: 680px; margin: 0 auto; padding-left: 20px; padding-right: 20px; flex: none; }
+.rsize { font-weight: 700; font-size: 17px; width: 44px; height: 44px; text-align: right; }
+.rscroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+#rtext { max-width: 680px; margin: 0 auto; padding: 8px 20px 48px; line-height: 1.58; }
+#rtext h1 { font-size: 30px; line-height: 1.06; letter-spacing: -.035em; margin: 0; border-top: 4px solid var(--ink); padding-top: 10px; }
+#rtext .by { font-size: 14px; color: var(--soft); margin: 6px 0 24px; }
+#rtext .para { margin: 0 0 1em; -webkit-user-select: text; user-select: text; overflow-wrap: break-word; }
+mark { background: #ffe14d; color: #0a0a0a; cursor: pointer; }
+.rbar { display: flex; gap: 20px; align-items: center; border-top: 1px solid var(--ink); padding-top: 4px; padding-bottom: calc(4px + env(safe-area-inset-bottom)); -webkit-user-select: none; user-select: none; }
+.rbar button { font-size: 15px; font-weight: 700; min-height: 44px; }
+.rbar .on { color: var(--accent); margin-left: auto; }
+.rbar .time { font-size: 15px; font-variant-numeric: tabular-nums; color: var(--accent); }
+.rsay { font-size: 14px; margin-bottom: 10px; } .rsay button { font-weight: 700; color: var(--accent); margin-left: 10px; }
+.rquote { margin: 10px 0 0; padding-left: 12px; border-left: 4px solid #ffe14d; font-size: 15px; line-height: 1.5; max-height: 26svh; overflow-y: auto; }
+
 .scrub { margin-top: auto; padding-top: 12px; }
 .track { position: relative; height: 26px; touch-action: none; cursor: pointer; }
 .track::before { content: ""; position: absolute; left: 0; right: 0; top: 11px; height: 4px; background: var(--faint); }
@@ -177,6 +195,13 @@ pre { font: 11px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word
   <div class="twrap"><div class="ptop"><button class="ic" id="tclose" aria-label="Close"></button></div><div id="tbody"></div></div>
 </section>
 
+<section class="reader" id="reader" aria-label="Read">
+  <div class="ptop"><button class="ic" id="rclose" aria-label="Close the page"></button><button class="where" id="rwhere" aria-label="Chapters"></button><button class="rsize" id="rsize" aria-label="Text size">Aa</button></div>
+  <div class="rscroll" id="rscroll"><div id="rtext"></div></div>
+  <p class="rsay" id="rsay" role="status" hidden></p>
+  <div class="rbar" id="rbar" hidden></div>
+</section>
+
 <button class="mini" id="mini" hidden aria-label="Open player">
   <div class="cover" id="miniCover"></div>
   <div class="meta"><div class="t" id="miniTitle"></div><div class="c" id="miniChap"></div></div>
@@ -197,7 +222,7 @@ pre { font: 11px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word
       <div class="chap" id="chap"></div>
       <div class="book" id="bookName"></div>
       <span class="flag" id="flag" hidden>◆ Mother suggestion · tap for note</span>
-      <div class="pacts"><button id="sumBtn">Summary</button><button id="noteBtn">Notes</button></div>
+      <div class="pacts"><button id="readBtn">Read</button><button id="sumBtn">Summary</button><button id="noteBtn">Notes</button></div>
     </div>
     <p class="notice" id="notice" role="status" hidden></p>
     <button class="notes-prompt" id="notesPrompt" hidden></button>
@@ -631,6 +656,7 @@ function renderText() {
     const got = man.sections.filter(s => s.file).length, left = human(bookProgress(man, posOf(t.book.id), prog(t.book.id)).left / store.get('jabber-rate', 1));
     el.append(action(I.play, 'Listen', got < man.sections.length ? `${got} of ${man.sections.length} chapters ready` : `${left} left`, () => { if (textOpen.from === 'player') closeText(); else openBook(t.book.id, { show: true }); }));
   }
+  if (readId(t)) { const b = action(I.list, 'Read', 'On the page, with highlights and notes', () => openReader(t)); b.id = 'readIt'; el.append(b); }
   if (playing && chs.length && playing.kind !== 'notes') { const b = action(I.chat, `Notes on “${playing.title}”`, 'The chapter you’re listening to', () => openNotesOn(t, playing.title)); b.id = 'nowNotes'; el.append(b); }
   if (t.cards.length) { const d = dueIn(t.cards), b = action(I.wave, 'Test me', d ? `<span class="due">${d} ready to recall</span>` : 'Nothing due. Practise anyway', () => openOver({ test: true, source: t.ids[0], title: t.notes[0].source?.title || '' })); b.id = 'testText'; el.append(b); }
 
@@ -1434,6 +1460,9 @@ $('openLog').onclick = () => openSheet(el => {
 
 document.addEventListener('keydown', e => {
   if (e.target.closest('textarea, input')) return;
+  const reading = layers.at(-1) === $('reader');
+  if (reading && e.key === ' ') return; // turns the page
+  if (reading && e.key === 'Escape' && !$('sheet').classList.contains('open')) return closeReader();
   if (e.key === ' ' && m) { e.preventDefault(); audio.paused ? play() : pause(); }
   if (e.key === 'Escape') { if ($('sheet').classList.contains('open')) closeSheet(); else if ($('player').classList.contains('open')) closePlayer(); else closeText(); }
 });
@@ -1469,7 +1498,7 @@ function openOver(what) {
 function uncover() {
   jf.classList.remove('over'); layers.splice(layers.indexOf(jf), 1); jf.style.zIndex = '';
   jf.hidden = tabNow !== 'journal';
-  document.body.style.overflow = tabNow === 'journal' || textOpen ? 'hidden' : '';
+  document.body.style.overflow = tabNow === 'journal' || textOpen || $('reader').classList.contains('open') ? 'hidden' : '';
   toJournal({ type: 'uncovered' });
   if (tabNow === 'journal') toJournal({ type: 'shown' });
   loadShelf();
@@ -1504,5 +1533,6 @@ addEventListener('message', ev => {
 if (params.get('tab') === 'journal' || (params.get('tab') !== 'library' && store.get('jabber-tab', 'library') === 'journal')) showTab('journal');
 else setTimeout(loadJournal, 1500); // ready before it's asked for
 </script>
+<script src="/js/read.js"></script>
 </body>
 </html>
